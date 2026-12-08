@@ -40,6 +40,7 @@ const Header: React.FC = () => {
 
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [categoriesOpen, setCategoriesOpen] = useState(false);
+  const [mobileCategoriesOpen, setMobileCategoriesOpen] = useState(false);
   const [userMenuOpen, setUserMenuOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [scrolled, setScrolled] = useState(false);
@@ -49,13 +50,14 @@ const Header: React.FC = () => {
 
   const wishlistCount = wishlistItems.length;
 
-  // Close menus on route change
+  // Close menus on route or query param change
   useEffect(() => {
     setMobileMenuOpen(false);
     setCategoriesOpen(false);
+    setMobileCategoriesOpen(false);
     setUserMenuOpen(false);
     setSearchOpen(false);
-  }, [location.pathname]);
+  }, [location.pathname, location.search]);
 
   // Scroll shadow
   useEffect(() => {
@@ -380,23 +382,27 @@ const Header: React.FC = () => {
             {/* Mobile Categories */}
             <div className="py-1">
               <button
-                onClick={() => setCategoriesOpen(!categoriesOpen)}
+                type="button"
+                onClick={() => setMobileCategoriesOpen((prev) => !prev)}
                 className="flex w-full items-center justify-between rounded-lg px-4 py-3 text-sm font-medium text-gray-700 hover:bg-gray-50"
               >
                 Categories
                 <ChevronDown
                   className={`h-4 w-4 transition-transform duration-200 ${
-                    categoriesOpen ? 'rotate-180' : ''
+                    mobileCategoriesOpen ? 'rotate-180' : ''
                   }`}
                 />
               </button>
-              {categoriesOpen && (
+              {mobileCategoriesOpen && (
                 <div className="ml-4 space-y-0.5">
                   {categories.map((cat) => (
                     <Link
                       key={cat.path}
                       to={cat.path}
-                      onClick={() => setMobileMenuOpen(false)}
+                      onClick={() => {
+                        setMobileCategoriesOpen(false);
+                        setMobileMenuOpen(false);
+                      }}
                       className="block rounded-lg px-4 py-2.5 text-sm text-gray-600 hover:bg-forest-50 hover:text-forest-700"
                     >
                       {cat.label}

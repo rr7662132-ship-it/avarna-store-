@@ -97,7 +97,12 @@ const ShopPage: React.FC = () => {
     const cat = searchParams.get('category');
     const q = searchParams.get('search');
     if (cat) {
-      setSelectedCategories([cat as CategoryId]);
+      setSelectedCategories(
+        cat
+          .split(',')
+          .map((c) => c.trim())
+          .filter(Boolean) as CategoryId[]
+      );
     } else {
       setSelectedCategories([]);
     }
@@ -112,7 +117,7 @@ const ShopPage: React.FC = () => {
   const updateFiltersAndUrl = useCallback(
     (cats: CategoryId[], query: string) => {
       const params: Record<string, string> = {};
-      if (cats.length === 1) params.category = cats[0];
+      if (cats.length > 0) params.category = cats.join(',');
       if (query.trim()) params.search = query.trim();
       setSearchParams(params, { replace: true });
     },
