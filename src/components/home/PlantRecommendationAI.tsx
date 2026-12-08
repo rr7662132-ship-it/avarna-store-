@@ -16,6 +16,7 @@ import {
 import { useProducts } from '../../contexts/ProductContext';
 import { useCart } from '../../contexts/CartContext';
 import { useWishlist } from '../../contexts/WishlistContext';
+import { useProductModal } from '../../contexts/ProductModalContext';
 import { Product } from '../../types';
 import { formatPrice } from '../../utils/format';
 import {
@@ -218,6 +219,7 @@ const PlantRecommendationAI: React.FC = () => {
   const { products } = useProducts();
   const { addToCart } = useCart();
   const { toggleWishlist, isInWishlist } = useWishlist();
+  const { openProduct } = useProductModal();
 
   const [step, setStep] = useState<number>(1);
   const [quiz, setQuiz] = useState<QuizState>(DEFAULT_QUIZ);
@@ -718,7 +720,10 @@ const PlantRecommendationAI: React.FC = () => {
                     className="bg-white rounded-2xl overflow-hidden border border-gray-100 shadow-sm hover:shadow-xl transition-all duration-300 flex flex-col group"
                   >
                     {/* Image Container with Match Badge */}
-                    <div className="relative aspect-[4/5] overflow-hidden bg-gray-100">
+                    <div
+                      onClick={() => openProduct(product)}
+                      className="relative aspect-[4/5] overflow-hidden bg-gray-100 cursor-pointer"
+                    >
                       <img
                         src={product.image}
                         alt={product.name}
@@ -738,7 +743,10 @@ const PlantRecommendationAI: React.FC = () => {
                       {/* Wishlist Button */}
                       <button
                         type="button"
-                        onClick={() => toggleWishlist(product.id)}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          toggleWishlist(product.id);
+                        }}
                         className={`absolute top-3 right-3 w-8 h-8 rounded-full flex items-center justify-center transition-all ${
                           isWished
                             ? 'bg-rose-500 text-white'
@@ -761,7 +769,13 @@ const PlantRecommendationAI: React.FC = () => {
                         </div>
 
                         <h4 className="font-display font-bold text-gray-900 text-lg group-hover:text-forest-700 transition-colors line-clamp-1">
-                          <Link to={`/product/${product.id}`}>{product.name}</Link>
+                          <button
+                            type="button"
+                            onClick={() => openProduct(product)}
+                            className="text-left hover:underline"
+                          >
+                            {product.name}
+                          </button>
                         </h4>
 
                         {product.scientificName && (

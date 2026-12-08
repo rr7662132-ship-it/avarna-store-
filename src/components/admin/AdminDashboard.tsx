@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import { useAuth } from '../../contexts/AuthContext';
 import { useProducts } from '../../contexts/ProductContext';
@@ -22,16 +22,27 @@ import {
 const AdminDashboard: React.FC = () => {
   const { user } = useAuth();
   const { products, updateProduct } = useProducts();
-  const { orders } = useOrders();
+  const { orders, refreshOrders } = useOrders();
   const [cloudSyncOpen, setCloudSyncOpen] = useState(false);
   const isCloudActive = isSupabaseConfigured();
 
-  // Stats calculations
+  useEffect(() => {
+    refreshOrders();
+  }, [refreshOrders]);
+
+  // Real live stats (no dummy trend numbers)
   const totalProducts = products.length;
+  const inStockCount = products.filter((p) => p.inStock).length;
   const totalOrders = orders.length;
+  const activeOrdersCount = orders.filter(
+    (o) => !['delivered', 'cancelled', 'returned'].includes(o.status)
+  ).length;
   const revenue = orders
-    .filter((order) => order.status === 'delivered')
+    .filter((order) => order.status !== 'cancelled' && order.status !== 'returned')
     .reduce((sum, order) => sum + order.total, 0);
+  const paidOrdersCount = orders.filter(
+    (o) => o.paymentStatus === 'completed' || o.paymentStatus === 'paid'
+  ).length;
   const lowStockProducts = products.filter((p) => p.stockCount !== undefined && p.stockCount < 5);
   const recentOrders = [...orders]
     .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
@@ -43,21 +54,21 @@ const AdminDashboard: React.FC = () => {
       value: totalProducts,
       icon: Package,
       color: 'bg-blue-100 text-blue-600',
-      trend: '+12%',
+      trend: `${inStockCount} in stock`,
     },
     {
       label: 'Total Orders',
       value: totalOrders,
       icon: ShoppingCart,
       color: 'bg-emerald-100 text-emerald-600',
-      trend: '+8%',
+      trend: `${activeOrdersCount} active`,
     },
     {
-      label: 'Revenue',
+      label: 'Order Revenue',
       value: formatPrice(revenue),
       icon: IndianRupee,
       color: 'bg-purple-100 text-purple-600',
-      trend: '+23%',
+      trend: `${paidOrdersCount} paid`,
     },
     {
       label: 'Low Stock Alert',

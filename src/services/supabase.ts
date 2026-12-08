@@ -1,5 +1,5 @@
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
-import { Product } from '../types';
+import { Product, Order, OrderStatus } from '../types';
 
 function isValidUrl(url: string): boolean {
   return Boolean(
@@ -240,4 +240,126 @@ export async function syncAllProductsToSupabase(products: Product[]): Promise<{ 
     if (ok) count++;
   }
   return { success: count > 0, count };
+}
+
+/* ------------------------------------------------------------------ */
+/*  Orders Cloud Sync (public.orders)                                 */
+/* ------------------------------------------------------------------ */
+
+function mapRowToOrder(row: any): Order {
+  const shippingAddr = row.shipping_address || {};
+  return {
+    id: row.id,
+    userId: row.user_id || '',
+    customerEmail: shippingAddr.email || undefined,
+    items: Array.isArray(row.items) ? row.items : [],
+    address: shippingAddr,
+    shippingAddress: shippingAddr,
+    subtotal: Number(row.subtotal ?? row.total ?? 0),
+    shipping: Number(row.shipping_cost ?? 0),
+    shippingCost: Number(row.shipping_cost ?? 0),
+    discount: row.discount !== null && row.discount !== undefined ? Number(row.discount) : undefined,
+    tax: Number(row.tax ?? 0),
+    total: Number(row.total ?? 0),
+    status: (row.order_status || 'confirmed') as OrderStatus,
+    paymentMethod: row.payment_method || 'cod',
+    paymentStatus: (row.payment_status || 'pending') as Order['paymentStatus'],
+    estimatedDelivery: row.estimated_delivery || undefined,
+    timeline: Array.isArray(row.timeline) ? row.timeline : undefined,
+    createdAt: row.created_at || new Date().toISOString(),
+    updatedAt: row.updated_at || row.created_at || new Date().toISOString(),
+  };
+}
+
+/**
+ * Fetch all orders from Supabase ordered newest-first.
+ */
+export async function getSupabaseOrders(): Promise<Order[] | null> {
+  const client = getSupabaseClient();
+  if (!client) return null;
+  try {
+    const { data, error } = await client
+      .from('orders')
+      .select('*')
+      .order('created_at', { ascending: false });
+
+    if (error) {
+      console.warn('Supabase orders fetch error:', error.message);
+      return null;
+    }
+
+    return (data || []).map(mapRowToOrder);
+  } catch (err) {
+    console.error('Failed to fetch Supabase orders:', err);
+    return null;
+  }
+}
+
+/**
+ * Insert or update an order in Supabase.
+ */
+export async function upsertSupabaseOrder(order: Order): Promise<boolean> {
+  const client = getSupabaseClient();
+  if (!client) return false;
+  try {
+    const addressPayload = {
+      ...(order.address || order.shippingAddress || {}),
+      ...(order.customerEmail ? { email: order.customerEmail } : {}),
+    };
+
+    const row = {
+      id: order.id,
+      user_id: order.userId || '',
+      items: order.items,
+      total: order.total,
+      subtotal: order.subtotal,
+      shipping_cost: order.shippingCost ?? order.shipping ?? 0,
+      discount: order.discount ?? 0,
+      tax: order.tax ?? 0,
+      shipping_address: addressPayload,
+      payment_method: order.paymentMethod,
+      payment_status: order.paymentStatus,
+      order_status: order.status,
+      timeline: order.timeline || [],
+      created_at: order.createdAt,
+      estimated_delivery: order.estimatedDelivery || null,
+    };
+
+    const { error } = await client.from('orders').upsert(row);
+    if (error) {
+      console.error('Error saving order to Supabase:', error.message);
+      return false;
+    }
+    return true;
+  } catch (err) {
+    console.error('Failed to upsert order to Supabase:', err);
+    return false;
+  }
+}
+
+/**
+ * Update order_status (and optionally payment_status) in Supabase.
+ */
+export async function updateSupabaseOrderStatus(
+  orderId: string,
+  status: OrderStatus,
+  paymentStatus?: Order['paymentStatus']
+): Promise<boolean> {
+  const client = getSupabaseClient();
+  if (!client) return false;
+  try {
+    const updatePayload: Record<string, any> = { order_status: status };
+    if (paymentStatus) {
+      updatePayload.payment_status = paymentStatus;
+    }
+    const { error } = await client.from('orders').update(updatePayload).eq('id', orderId);
+    if (error) {
+      console.error('Error updating order status in Supabase:', error.message);
+      return false;
+    }
+    return true;
+  } catch (err) {
+    console.error('Failed to update order status in Supabase:', err);
+    return false;
+  }
 }

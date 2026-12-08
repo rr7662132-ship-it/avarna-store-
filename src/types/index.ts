@@ -78,6 +78,7 @@ export interface Address {
   userId: string;
   name: string;
   phone: string;
+  email?: string;
   addressLine1: string;
   addressLine2?: string;
   city: string;
@@ -96,6 +97,7 @@ export interface OrderTimelineStep {
 export interface Order {
   id: string;
   userId: string;
+  customerEmail?: string;
   items: OrderItem[];
   address: Address;
   shippingAddress?: Address;

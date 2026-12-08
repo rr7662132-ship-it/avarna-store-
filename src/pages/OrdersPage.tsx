@@ -21,11 +21,20 @@ import Layout from '../components/layout/Layout';
 import EmptyState from '../components/common/EmptyState';
 
 const OrdersPage: React.FC = () => {
-  const { isAuthenticated } = useAuth();
+  const { user, isAuthenticated, isAdmin } = useAuth();
   const { orders } = useOrders();
   const [expandedOrderId, setExpandedOrderId] = useState<string | null>(null);
 
-  const sortedOrders = [...orders].sort(
+  const visibleOrders = isAdmin
+    ? orders
+    : orders.filter(
+        (o) =>
+          !o.userId ||
+          o.userId === user?.id ||
+          (o.customerEmail && o.customerEmail === user?.email)
+      );
+
+  const sortedOrders = [...visibleOrders].sort(
     (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
   );
 

@@ -1,8 +1,14 @@
 import React from 'react';
 import { Link } from 'react-router-dom';
 import { ShoppingBag, ArrowRight, Leaf, Droplets, Sun } from 'lucide-react';
+import { useProducts } from '../../contexts/ProductContext';
+import { useProductModal } from '../../contexts/ProductModalContext';
 
 const HeroBanner: React.FC = () => {
+  const { products } = useProducts();
+  const { openProduct } = useProductModal();
+  const featuredHeroPlant =
+    products.find((p) => p.id === 'monstera-deliciosa') || products[0];
   return (
     <section className="relative w-full h-[85vh] min-h-[600px] overflow-hidden">
       {/* Background Image */}
@@ -62,18 +68,28 @@ const HeroBanner: React.FC = () => {
           <div className="hidden lg:block flex-shrink-0 animate-fade-in" style={{ animationDelay: '0.3s' }}>
             <div className="relative">
               {/* Main floating card */}
-              <div className="bg-white/10 backdrop-blur-md rounded-3xl p-6 border border-white/20 shadow-2xl transform hover:scale-105 transition-transform duration-500 animate-float">
+              <div
+                onClick={() => featuredHeroPlant && openProduct(featuredHeroPlant)}
+                className="bg-white/10 backdrop-blur-md rounded-3xl p-6 border border-white/20 shadow-2xl transform hover:scale-105 transition-transform duration-500 animate-float cursor-pointer"
+              >
                 <div className="w-64 h-72 rounded-2xl overflow-hidden mb-4">
                   <img
-                    src="https://images.unsplash.com/photo-1614594975525-e45190c55d0b?w=500&h=600&fit=crop"
-                    alt="Monstera Deliciosa"
+                    src={
+                      featuredHeroPlant?.image ||
+                      'https://images.unsplash.com/photo-1614594975525-e45190c55d0b?w=500&h=600&fit=crop'
+                    }
+                    alt={featuredHeroPlant?.name || 'Monstera Deliciosa'}
                     className="w-full h-full object-cover"
                   />
                 </div>
                 <div className="text-white">
                   <p className="text-sm text-cream-200 mb-1">Trending Now</p>
-                  <h3 className="font-display text-xl font-semibold">Monstera Deliciosa</h3>
-                  <p className="text-forest-300 font-bold mt-1">₹899</p>
+                  <h3 className="font-display text-xl font-semibold">
+                    {featuredHeroPlant?.name || 'Monstera Deliciosa'}
+                  </h3>
+                  <p className="text-forest-300 font-bold mt-1">
+                    ₹{featuredHeroPlant?.price ?? 899}
+                  </p>
                 </div>
               </div>
 

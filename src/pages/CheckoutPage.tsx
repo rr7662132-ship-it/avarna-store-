@@ -17,7 +17,7 @@ import {
 import { useCart } from '../contexts/CartContext';
 import { useAuth } from '../contexts/AuthContext';
 import { useOrders } from '../contexts/OrderContext';
-import { Address } from '../types';
+import { Address, Order } from '../types';
 import { formatPrice, generateId } from '../utils/format';
 import { saveToStorage, loadFromStorage, STORAGE_KEYS } from '../utils/storage';
 import Layout from '../components/layout/Layout';
@@ -67,6 +67,7 @@ const CheckoutPage: React.FC = () => {
   const [formErrors, setFormErrors] = useState<Partial<AddressFormData>>({});
   const [paymentMethod, setPaymentMethod] = useState<string>('cod');
   const [orderId, setOrderId] = useState<string>('');
+  const [placedOrder, setPlacedOrder] = useState<Order | null>(null);
   const [isPlacingOrder, setIsPlacingOrder] = useState(false);
 
   // Redirect if not logged in
@@ -116,12 +117,13 @@ const CheckoutPage: React.FC = () => {
     }
   };
 
-  const handleAddNewAddress = () => {
-    if (!validateAddressForm()) return;
+  const handleAddNewAddress = (): Address | null => {
+    if (!validateAddressForm()) return null;
 
     const newAddress: Address = {
       id: generateId(),
       userId: user?.id || 'guest',
+      email: user?.email,
       ...addressForm,
       isDefault: savedAddresses.length === 0,
     };
@@ -135,14 +137,19 @@ const CheckoutPage: React.FC = () => {
     if (saveAddress) {
       saveToStorage(STORAGE_KEYS.ADDRESSES, updatedAddresses);
     }
+
+    return newAddress;
   };
 
   const handleNextFromAddress = () => {
     if (showNewAddressForm) {
-      if (!validateAddressForm()) return;
-      handleAddNewAddress();
+      const createdAddr = handleAddNewAddress();
+      if (!createdAddr) return;
+      setCurrentStep(2);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
     }
-    if (!selectedAddressId && !showNewAddressForm) {
+    if (!selectedAddressId) {
       return;
     }
     setCurrentStep(2);
@@ -150,20 +157,29 @@ const CheckoutPage: React.FC = () => {
   };
 
   const handlePlaceOrder = async () => {
+    const selectedAddress =
+      savedAddresses.find((a) => a.id === selectedAddressId) || savedAddresses[0];
+    if (!selectedAddress) {
+      setCurrentStep(1);
+      return;
+    }
+
     setIsPlacingOrder(true);
-
-    const selectedAddress = savedAddresses.find((a) => a.id === selectedAddressId);
-    const newOrderId = generateId();
-
-    // Simulate order processing
-    await new Promise((resolve) => setTimeout(resolve, 1500));
-
-    const created = createOrder(items, selectedAddress!, paymentMethod);
-    setOrderId(created.id);
-    clearCart();
-    setIsPlacingOrder(false);
-    setCurrentStep(3);
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    try {
+      const created = await createOrder(
+        items,
+        selectedAddress,
+        paymentMethod,
+        user?.email
+      );
+      setOrderId(created.id);
+      setPlacedOrder(created);
+      clearCart();
+      setCurrentStep(3);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    } finally {
+      setIsPlacingOrder(false);
+    }
   };
 
   const getEstimatedDelivery = (): string => {
@@ -641,7 +657,7 @@ const CheckoutPage: React.FC = () => {
                         Order ID
                       </p>
                       <p className="mt-1 text-sm font-mono font-semibold text-gray-900">
-                        #{orderId.slice(0, 8).toUpperCase()}
+                        #{(placedOrder?.id || orderId).slice(-8).toUpperCase()}
                       </p>
                     </div>
                     <div>
@@ -649,7 +665,7 @@ const CheckoutPage: React.FC = () => {
                         Order Date
                       </p>
                       <p className="mt-1 text-sm font-semibold text-gray-900">
-                        {new Date().toLocaleDateString('en-IN', {
+                        {new Date(placedOrder?.createdAt || Date.now()).toLocaleDateString('en-IN', {
                           year: 'numeric',
                           month: 'long',
                           day: 'numeric',
@@ -672,7 +688,9 @@ const CheckoutPage: React.FC = () => {
                       <p className="text-xs font-medium text-gray-500 uppercase tracking-wider">
                         Total Amount
                       </p>
-                      <p className="mt-1 text-sm font-bold text-green-700">{formatPrice(total)}</p>
+                      <p className="mt-1 text-sm font-bold text-green-700">
+                        {formatPrice(placedOrder?.total ?? total)}
+                      </p>
                     </div>
                   </div>
 

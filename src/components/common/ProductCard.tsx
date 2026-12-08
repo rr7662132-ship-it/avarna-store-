@@ -1,9 +1,9 @@
 import React from 'react';
-import { Link } from 'react-router-dom';
 import { Heart, ShoppingBag, Eye } from 'lucide-react';
 import { Product } from '../../types';
 import { useCart } from '../../contexts/CartContext';
 import { useWishlist } from '../../contexts/WishlistContext';
+import { useProductModal } from '../../contexts/ProductModalContext';
 import { formatPrice } from '../../utils/format';
 import StarRating from './StarRating';
 
@@ -15,6 +15,7 @@ interface ProductCardProps {
 const ProductCard: React.FC<ProductCardProps> = ({ product, className = '' }) => {
   const { addToCart } = useCart();
   const { toggleWishlist, isInWishlist } = useWishlist();
+  const { openProduct } = useProductModal();
 
   const wishlisted = isInWishlist(product.id);
   const hasDiscount = product.originalPrice && product.originalPrice > product.price;
@@ -36,12 +37,21 @@ const ProductCard: React.FC<ProductCardProps> = ({ product, className = '' }) =>
     toggleWishlist(product.id);
   };
 
+  const handleOpenDetails = (e: React.MouseEvent) => {
+    e.preventDefault();
+    openProduct(product);
+  };
+
   return (
     <div
       className={`group relative overflow-hidden rounded-xl bg-white shadow-sm transition-all duration-300 hover:shadow-lg ${className}`}
     >
       {/* Image Container */}
-      <Link to={`/product/${product.id}`} className="relative block aspect-[4/5] overflow-hidden">
+      <a
+        href={`/product/${product.id}`}
+        onClick={handleOpenDetails}
+        className="relative block aspect-[4/5] overflow-hidden cursor-pointer"
+      >
         <img
           src={product.image}
           alt={product.name}
@@ -97,6 +107,7 @@ const ProductCard: React.FC<ProductCardProps> = ({ product, className = '' }) =>
 
         {/* Wishlist Button */}
         <button
+          type="button"
           onClick={handleToggleWishlist}
           className={`absolute right-3 top-3 flex h-9 w-9 items-center justify-center rounded-full shadow-md transition-all duration-200 ${
             wishlisted
@@ -107,15 +118,15 @@ const ProductCard: React.FC<ProductCardProps> = ({ product, className = '' }) =>
         >
           <Heart className={`h-4 w-4 ${wishlisted ? 'fill-current' : ''}`} />
         </button>
-      </Link>
+      </a>
 
       {/* Info */}
       <div className="p-4">
-        <Link to={`/product/${product.id}`}>
+        <a href={`/product/${product.id}`} onClick={handleOpenDetails} className="cursor-pointer">
           <h3 className="font-display text-sm font-semibold text-gray-900 transition-colors hover:text-forest-700 line-clamp-1 sm:text-base">
             {product.name}
           </h3>
-        </Link>
+        </a>
 
         {/* Rating */}
         {product.rating !== undefined && (

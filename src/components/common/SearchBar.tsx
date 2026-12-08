@@ -2,7 +2,8 @@ import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Search, X } from 'lucide-react';
 import { Product } from '../../types';
-import { searchProducts } from '../../data/products';
+import { useProducts } from '../../contexts/ProductContext';
+import { useProductModal } from '../../contexts/ProductModalContext';
 
 interface SearchBarProps {
   onClose?: () => void;
@@ -26,6 +27,8 @@ const SearchBar: React.FC<SearchBarProps> = ({ onClose }) => {
 
   const debouncedQuery = useDebounce(query, 300);
   const navigate = useNavigate();
+  const { searchProducts } = useProducts();
+  const { openProduct } = useProductModal();
   const inputRef = useRef<HTMLInputElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
 
@@ -46,7 +49,7 @@ const SearchBar: React.FC<SearchBarProps> = ({ onClose }) => {
     setSuggestions(results.slice(0, 5));
     setShowSuggestions(results.length > 0);
     setSelectedIndex(-1);
-  }, [debouncedQuery]);
+  }, [debouncedQuery, searchProducts]);
 
   // Close suggestions on outside click
   useEffect(() => {
@@ -89,14 +92,14 @@ const SearchBar: React.FC<SearchBarProps> = ({ onClose }) => {
     } else if (e.key === 'Enter' && selectedIndex >= 0) {
       e.preventDefault();
       const selected = suggestions[selectedIndex];
-      navigate(`/product/${selected.id}`);
+      openProduct(selected);
       setShowSuggestions(false);
       onClose?.();
     }
   };
 
   const handleSuggestionClick = (product: Product) => {
-    navigate(`/product/${product.id}`);
+    openProduct(product);
     setShowSuggestions(false);
     onClose?.();
   };

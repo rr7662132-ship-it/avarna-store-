@@ -18,7 +18,7 @@ import {
 } from 'lucide-react';
 import { useProducts } from '../../contexts/ProductContext';
 import { useCart } from '../../contexts/CartContext';
-import { Link } from 'react-router-dom';
+import { useProductModal } from '../../contexts/ProductModalContext';
 import { Product } from '../../types';
 import { formatPrice } from '../../utils/format';
 import {
@@ -100,6 +100,7 @@ const INITIAL_BOT_MESSAGE: ChatMessage = {
 const PlantCareAssistant: React.FC<PlantCareAssistantProps> = ({ defaultTab = 'clinic' }) => {
   const { products } = useProducts();
   const { addToCart } = useCart();
+  const { openProduct } = useProductModal();
 
   const [activeTab, setActiveTab] = useState<'clinic' | 'chat'>(defaultTab);
   const [selectedSymptomId, setSelectedSymptomId] = useState<string>('yellow-leaves');
@@ -365,14 +366,15 @@ const PlantCareAssistant: React.FC<PlantCareAssistantProps> = ({ defaultTab = 'c
                 <div className="flex flex-wrap items-center gap-2 text-xs text-gray-600">
                   <span className="font-semibold text-gray-800">Helpful essentials:</span>
                   {relatedAccessories.map((acc) => (
-                    <Link
+                    <button
                       key={acc.id}
-                      to={`/product/${acc.id}`}
+                      type="button"
+                      onClick={() => openProduct(acc)}
                       className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-forest-50 hover:bg-forest-100 text-forest-800 font-medium border border-forest-200 transition-colors"
                     >
                       <span>{acc.name}</span>
                       <ExternalLink className="w-3 h-3" />
-                    </Link>
+                    </button>
                   ))}
                 </div>
 
@@ -452,8 +454,9 @@ const PlantCareAssistant: React.FC<PlantCareAssistantProps> = ({ defaultTab = 'c
                                 key={product.id}
                                 className="flex items-center gap-3 p-2.5 rounded-xl bg-cream-50/80 border border-forest-100 hover:border-forest-300 transition-colors"
                               >
-                                <Link
-                                  to={`/product/${product.id}`}
+                                <button
+                                  type="button"
+                                  onClick={() => openProduct(product)}
                                   className="w-14 h-16 rounded-lg overflow-hidden flex-shrink-0 bg-gray-100"
                                 >
                                   <img
@@ -461,16 +464,17 @@ const PlantCareAssistant: React.FC<PlantCareAssistantProps> = ({ defaultTab = 'c
                                     alt={product.name}
                                     className="w-full h-full object-cover"
                                   />
-                                </Link>
+                                </button>
 
                                 <div className="flex-1 min-w-0">
                                   <div className="flex items-center gap-2">
-                                    <Link
-                                      to={`/product/${product.id}`}
-                                      className="font-semibold text-gray-900 text-xs sm:text-sm hover:text-forest-700 truncate"
+                                    <button
+                                      type="button"
+                                      onClick={() => openProduct(product)}
+                                      className="font-semibold text-gray-900 text-xs sm:text-sm hover:text-forest-700 truncate text-left"
                                     >
                                       {product.name}
-                                    </Link>
+                                    </button>
                                     {score && (
                                       <span className="inline-flex items-center gap-0.5 text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-forest-800 text-amber-300 flex-shrink-0">
                                         <Sparkles className="w-2.5 h-2.5" />
@@ -518,12 +522,13 @@ const PlantCareAssistant: React.FC<PlantCareAssistantProps> = ({ defaultTab = 'c
                                       </>
                                     )}
                                   </button>
-                                  <Link
-                                    to={`/product/${product.id}`}
+                                  <button
+                                    type="button"
+                                    onClick={() => openProduct(product)}
                                     className="text-[11px] text-center font-medium text-forest-700 hover:underline"
                                   >
                                     Details
-                                  </Link>
+                                  </button>
                                 </div>
                               </div>
                             );
