@@ -58,7 +58,7 @@ const FloatingPlantAssistant: React.FC = () => {
 
             {/* Modal Content */}
             <div className="overflow-y-auto flex-1">
-              <PlantCareAssistant />
+              <PlantCareAssistant defaultTab="chat" />
             </div>
           </div>
         </div>

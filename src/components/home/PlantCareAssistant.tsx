@@ -1,258 +1,148 @@
-import React, { useState } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import {
   Stethoscope,
   Activity,
   Droplets,
   Sun,
   ShieldCheck,
-  CheckCircle2,
   AlertTriangle,
-  HelpCircle,
   Send,
-  MessageSquare,
-  Sparkles,
   Bot,
   RefreshCw,
   ExternalLink,
   Scissors,
-  ThermometerSun,
-  X,
+  ShoppingBag,
+  Sparkles,
+  Check,
+  MessageSquare,
 } from 'lucide-react';
 import { useProducts } from '../../contexts/ProductContext';
+import { useCart } from '../../contexts/CartContext';
 import { Link } from 'react-router-dom';
+import { Product } from '../../types';
+import { formatPrice } from '../../utils/format';
+import {
+  CLINIC_SYMPTOMS,
+  FloraConversationState,
+  generateDrFloraResponse,
+  getPlantTailoredSymptomPrescription,
+  isPlantProduct,
+} from '../../utils/drFloraEngine';
 
-interface SymptomInfo {
-  id: string;
-  label: string;
-  icon: string;
-  shortDesc: string;
-  diagnosis: string;
-  severity: 'mild' | 'moderate' | 'critical';
-  rootCause: string;
-  remedySteps: string[];
-  wateringAdvice: string;
-  lightAdvice: string;
-  recommendedProducts: string[];
+interface ChatMessage {
+  sender: 'user' | 'bot';
+  text: string;
+  time: string;
+  suggestedProducts?: Array<{
+    product: Product;
+    score?: number;
+    reasons: string[];
+  }>;
+  quickReplies?: string[];
 }
 
-const symptomsData: SymptomInfo[] = [
-  {
-    id: 'yellow-leaves',
-    label: 'Yellowing Leaves',
-    icon: '🍂',
-    shortDesc: 'Lower or older leaves turning pale yellow or translucent',
-    diagnosis: 'Overwatering or Impaired Soil Drainage',
-    severity: 'moderate',
-    rootCause:
-      'Excess moisture in the root zone suffocates delicate root hairs, depriving the foliage of oxygen and vital nitrogen.',
-    remedySteps: [
-      'Stop watering immediately and check if water is pooling in the saucer or cachepot.',
-      'Poke 3-4 ventilation holes in the soil using a clean wooden chopstick to aerate roots.',
-      'Prune off completely yellow or mushy leaves using sterilized shears so energy goes to healthy foliage.',
-      'Allow the top 2 inches of soil to completely dry out before watering again.',
-    ],
-    wateringAdvice: 'Cut watering frequency in half. Always test soil dryness with your index finger.',
-    lightAdvice: 'Move slightly closer to bright indirect light to help evaporate standing soil moisture.',
-    recommendedProducts: ['Well-Draining Indoor Potting Mix', 'Terracotta Planter with Drainage'],
-  },
-  {
-    id: 'brown-tips',
-    label: 'Crispy Brown Tips & Edges',
-    icon: '🪵',
-    shortDesc: 'Edges of leaves feel dry, brittle, and paper-like',
-    diagnosis: 'Low Ambient Humidity or Tap Water Mineral Burn',
-    severity: 'mild',
-    rootCause:
-      'Air conditioners or heaters sap ambient humidity, while harsh tap water salts (chlorine, fluoride) accumulate in leaf margins.',
-    remedySteps: [
-      'Switch from tap water to filtered, RO, or rainwater allowed to stand overnight.',
-      'Place a pebble humidity tray with water beneath the plant pot (ensure pot does not sit submerged).',
-      'Group plants closely together to generate a micro-climate of natural humidity.',
-      'Trim the brown tips following the natural leaf contour, leaving a thin brown border to avoid injuring live tissue.',
-    ],
-    wateringAdvice: 'Keep soil evenly moist, never letting it become bone dry or waterlogged.',
-    lightAdvice: 'Shield from harsh noon direct sunlight and keep away from cold AC vents.',
-    recommendedProducts: ['Brass Plant Water Mister', 'Organic Seaweed Plant Tonic'],
-  },
-  {
-    id: 'drooping',
-    label: 'Drooping & Limp Stems',
-    icon: '🥀',
-    shortDesc: 'Foliage looks tired, wilting, and lifeless',
-    diagnosis: 'Hydrophobic Soil Dehydration or Root Suffocation',
-    severity: 'moderate',
-    rootCause:
-      'Either the soil has dried out into a hardened brick causing water to run off the sides, or root rot has damaged the vascular system.',
-    remedySteps: [
-      'The Finger Test: Feel 2 inches into the soil. If bone dry, the plant is severely dehydrated.',
-      'If dry: Give the pot a 20-minute "bottom watering" bath in a basin until the topsoil feels damp.',
-      'If soil is soggy but plant is wilting: Root rot is likely present—stop watering and aerate soil immediately.',
-      'Avoid sudden temperature swings while the plant recovers its turgor pressure.',
-    ],
-    wateringAdvice: 'Perform deep bottom watering until soil is rehydrated, then drain thoroughly.',
-    lightAdvice: 'Keep in gentle, soft indirect light while recovering.',
-    recommendedProducts: ['Self-Watering Ceramic Pot', 'Cocopeat Moisture Retainer'],
-  },
-  {
-    id: 'pests',
-    label: 'Sticky Residue / Webbing',
-    icon: '🕸️',
-    shortDesc: 'Tiny webs beneath leaves, white fuzzy specks, or sticky honeydew',
-    diagnosis: 'Sap-Sucking Pests (Spider Mites, Mealybugs, or Aphids)',
-    severity: 'moderate',
-    rootCause:
-      'Dry, warm indoor air allows micro pests to proliferate quickly on tender leaf undersides and stem joints.',
-    remedySteps: [
-      'Isolate the infected plant immediately away from other indoor greenery.',
-      'Take the plant to the shower or sink and spray down both sides of leaves with a gentle stream of lukewarm water.',
-      'Wipe stems and leaf crotches with a cotton swab dipped in 70% rubbing alcohol to eliminate mealybugs.',
-      'Spray weekly with cold-pressed organic Neem Oil solution mixed with a few drops of mild liquid soap.',
-    ],
-    wateringAdvice: 'Maintain regular watering; stressed dehydrated plants are more susceptible to insect attack.',
-    lightAdvice: 'Provide plenty of bright indirect light to support plant immunity.',
-    recommendedProducts: ['Pure Cold-Pressed Neem Oil Spray', 'Microfiber Plant Leaf Cleaning Gloves'],
-  },
-  {
-    id: 'root-rot',
-    label: 'Black Mushy Stems & Odor',
-    icon: '⬛',
-    shortDesc: 'Base of stem turns black, mushy, and gives off a stagnant sour smell',
-    diagnosis: 'Advanced Root Rot Fungal Infection',
-    severity: 'critical',
-    rootCause:
-      'Anaerobic fungi thrive in waterlogged soil with no drainage holes, decomposing the root system from underneath.',
-    remedySteps: [
-      'Emergency Surgery: Gently take the plant out of its pot and inspect the root ball.',
-      'Rinse away old soil. Snip off all brown, black, slimy or foul-smelling roots until only firm white roots remain.',
-      'Dunk remaining healthy roots in a mild solution of 3% hydrogen peroxide and water (1:4 ratio) to disinfect.',
-      'Repot in a clean pot with fresh, well-draining potting mix (perlite + bark + cocopeat). Do not reuse old soil.',
-    ],
-    wateringAdvice: 'Do NOT water for 3 to 4 days after repotting to allow root wounds to callous and heal.',
-    lightAdvice: 'Place in bright, filtered light with excellent air circulation.',
-    recommendedProducts: ['Perlite Airy Soil Mix', 'Fungicide Powder for Plants'],
-  },
-  {
-    id: 'stunted',
-    label: 'Stunted Growth / Pale Color',
-    icon: '🌱',
-    shortDesc: 'No new leaves for months, small leaves, or fading variegation',
-    diagnosis: 'Insufficient Sunlight or Pot-Bound Nutrient Exhaustion',
-    severity: 'mild',
-    rootCause:
-      'The plant lacks sufficient photon energy for photosynthesis, or the root system has filled the pot, exhausting soil nutrients.',
-    remedySteps: [
-      'Check underneath the pot: Are roots growing out of the drainage holes? If yes, it is time to repot 2 inches larger.',
-      'Wipe dust off foliage with a damp cloth—dust blocks up to 40% of light absorption!',
-      'Relocate the plant 2–3 feet closer to a sunny window or balcony door.',
-      'Feed with a balanced organic liquid fertilizer (NPK 10-10-10) during active spring and summer growth.',
-    ],
-    wateringAdvice: 'Water when top 1-2 inches of soil dries out completely.',
-    lightAdvice: 'Gradually introduce more morning sunlight over 4 days to prevent leaf sunburn.',
-    recommendedProducts: ['Organic Bio-Enzyme Plant Food', 'Premium Glazed Ceramic Pot (2" larger)'],
-  },
-];
+interface PlantCareAssistantProps {
+  defaultTab?: 'clinic' | 'chat';
+}
 
 const presetQuestions = [
-  'How often should I water my plants in summer vs monsoon vs winter in India?',
-  'Why are my Monstera leaves not splitting (fenestrating)?',
-  'Which indoor plants are completely safe for cats and dogs?',
-  'How do I eliminate tiny fungus gnats flying around the soil?',
-  'Can I keep indoor plants in an air-conditioned bedroom?',
+  'Suggest a low-light easy plant',
+  'Pet-safe air-purifying plants',
+  'Flowering plant for sunny balcony',
+  'Seasonal watering in India',
+  'Why are Monstera leaves not splitting?',
 ];
 
-function generateAIAnswer(query: string): string {
-  const q = query.toLowerCase();
-
-  if (q.includes('monsoon') || q.includes('summer') || q.includes('winter') || q.includes('water frequency')) {
-    return `☀️ **Seasonal Watering Rule for India:**
-- **Summer:** High heat increases transpiration. Water deeply every 2–4 days when the top 1 inch is dry. Water early morning before the sun gets fierce.
-- **Monsoon:** High humidity slows soil evaporation. Reduce watering! Always check with a finger—water only once every 6–10 days.
-- **Winter:** Plants enter dormancy with shorter daylight. Cut watering significantly—most indoor plants only need a drink every 10–14 days.`;
-  }
-
-  if (q.includes('monstera') || q.includes('split') || q.includes('fenestrat')) {
-    return `🌿 **Why Monstera Leaves Aren't Splitting:**
-1. **Light is the #1 Factor:** Monsteras produce slits (fenestrations) only when receiving copious *bright indirect sunlight*. A dim corner will keep leaves small and solid.
-2. **Plant Maturity:** Juvenile Monsteras usually do not split until they are 1–2 years old.
-3. **Moss Pole Climbing:** In nature, Monsteras climb trees. Giving them a coir/moss pole stimulates mature, giant, perforated leaf growth!`;
-  }
-
-  if (q.includes('cat') || q.includes('dog') || q.includes('pet')) {
-    return `🐾 **Top 100% Pet-Safe Plants at Avarna:**
-- **Areca Palm & Boston Fern:** Completely non-toxic, lush, and excellent humidifiers.
-- **Spider Plant:** Harmless to cats (they find it mildly stimulating like catnip!) and filters toxins.
-- **Calathea & Prayer Plant:** Gorgeous patterned foliage that is 100% safe if nibbled.
-- **Haworthia & Peperomia:** Cute compact desktop succulents with zero toxicity.
-*(Note: Keep Monstera, Snake Plant, and Peace Lily on high shelves as their calcium oxalate crystals can irritate curious mouths).*`;
-  }
-
-  if (q.includes('gnat') || q.includes('flies') || q.includes('bugs') || q.includes('insects')) {
-    return `🪰 **Natural Fungus Gnat Solution:**
-Fungus gnats lay eggs only in consistently soggy, wet topsoil.
-1. **Let It Dry:** Allow the top 2 inches of soil to completely dry out—gnat larvae cannot survive dry conditions.
-2. **Cinnamon Powder:** Dust ground cinnamon across the topsoil—it is a natural antifungal that starves gnat larvae.
-3. **Yellow Sticky Traps:** Place 1-2 sticky traps near the base to catch flying adults.
-4. **Bottom Watering:** Water your pots from below so the top layer stays dry!`;
-  }
-
-  if (q.includes('ac') || q.includes('air condition') || q.includes('bedroom')) {
-    return `❄️ **Keeping Plants in Air-Conditioned Rooms:**
-Yes, absolutely! Follow these 3 golden rules:
-1. **Never Place in Direct Airflow:** Cold draft blowing straight onto foliage causes black cell damage and sudden leaf drop.
-2. **Combat Dry Air:** AC removes moisture from air. Mist the air around plants or keep a small water bowl nearby.
-3. **Water Slower:** AC rooms stay cooler, so the potting soil takes 2x longer to dry. Water less frequently!`;
-  }
-
-  if (q.includes('yellow') || q.includes('pale')) {
-    return `🍂 **Why Leaves Turn Yellow:**
-Most commonly: overwatering! When roots sit in damp soil with low oxygen, they cannot take up nutrients, causing lower leaves to turn limp and yellow. Allow soil to dry, poke air holes, and ensure your pot has clear drainage holes.`;
-  }
-
-  if (q.includes('snake') || q.includes('sansevieria')) {
-    return `🐍 **Snake Plant Pro-Tips:**
-Snake plants are nearly indestructible, but overwatering will turn their thick fleshy leaves soft and mushy. In normal indoor conditions, water only once every 2 to 3 weeks. They can thrive in deep shade as well as bright sunshine!`;
-  }
-
-  if (q.includes('fertiliz') || q.includes('feed')) {
-    return `🌱 **Fertilizing Advice:**
-Feed indoor plants once every 3 to 4 weeks during active growth (March to October). Use a diluted organic liquid seaweed or compost tea. Never fertilize bone-dry soil (water first to avoid root burn), and do not feed in cold winter dormancy.`;
-  }
-
-  // Default intelligent response
-  return `🌿 **Dr. Flora's Diagnosis & Guidance:**
-For "${query}":
-Healthy houseplants need balanced rhythm: **Light > Water > Aeration**.
-1. **Light Check:** Ensure your plant receives bright, filtered natural light.
-2. **Water Rule:** Always perform the finger test—if the top 1.5 inches are dry, give a thorough soak until water flows out the drainage holes, then discard standing saucer water.
-3. **Clean Leaves:** Wipe dust every fortnight to boost photosynthesis by 30%.
-Need specific advice on a particular plant or symptom? Check our Symptom Clinic tabs above!`;
+/**
+ * Lightweight safe inline markdown formatter for **bold** and *italic* segments
+ * so Dr. Flora's responses never display raw markdown asterisks.
+ */
+function renderFormattedText(text: string): React.ReactNode {
+  return text.split('\n').map((line, lineIdx) => {
+    const parts = line.split(/(\*\*[^*]+\*\*|\*[^*]+\*)/g);
+    return (
+      <React.Fragment key={lineIdx}>
+        {parts.map((part, partIdx) => {
+          if (part.startsWith('**') && part.endsWith('**') && part.length > 4) {
+            return (
+              <strong key={partIdx} className="font-semibold text-gray-900">
+                {part.slice(2, -2)}
+              </strong>
+            );
+          }
+          if (part.startsWith('*') && part.endsWith('*') && part.length > 2) {
+            return (
+              <em key={partIdx} className="italic opacity-90">
+                {part.slice(1, -1)}
+              </em>
+            );
+          }
+          return <React.Fragment key={partIdx}>{part}</React.Fragment>;
+        })}
+        {lineIdx < text.split('\n').length - 1 && <br />}
+      </React.Fragment>
+    );
+  });
 }
 
-const PlantCareAssistant: React.FC = () => {
-  const { products } = useProducts();
-  const [activeTab, setActiveTab] = useState<'clinic' | 'chat'>('clinic');
-  const [selectedSymptomId, setSelectedSymptomId] = useState<string>('yellow-leaves');
-  const [selectedPlantName, setSelectedPlantName] = useState<string>('General Houseplant');
+const INITIAL_BOT_MESSAGE: ChatMessage = {
+  sender: 'bot',
+  text: "Hello! 🌿 I am **Dr. Flora**, Avarna's Botanical AI.\n\nAsk me for **plant suggestions** (e.g., *\"Suggest a low-light pet-safe plant under ₹500\"*) or **plant care fixes** (e.g., *\"Snake plant leaves turning yellow\"* or *\"Hibiscus not blooming\"*)!",
+  time: 'Just now',
+  quickReplies: [
+    'Suggest a low-light easy plant',
+    'Pet-safe indoor plants',
+    'Flowering plants for sunny balcony',
+    'Why are my plant leaves turning yellow?',
+  ],
+};
 
-  // Chat State
-  const [messages, setMessages] = useState<Array<{ sender: 'user' | 'bot'; text: string; time: string }>>([
-    {
-      sender: 'bot',
-      text: "Hello plant lover! 🌿 I am Dr. Flora, Avarna's AI Botanist. How can I help your green companions thrive today?",
-      time: 'Just now',
-    },
-  ]);
+const PlantCareAssistant: React.FC<PlantCareAssistantProps> = ({ defaultTab = 'clinic' }) => {
+  const { products } = useProducts();
+  const { addToCart } = useCart();
+
+  const [activeTab, setActiveTab] = useState<'clinic' | 'chat'>(defaultTab);
+  const [selectedSymptomId, setSelectedSymptomId] = useState<string>('yellow-leaves');
+  const [selectedPlantId, setSelectedPlantId] = useState<string>('general');
+
+  // Chat & conversational memory state
+  const [messages, setMessages] = useState<ChatMessage[]>([INITIAL_BOT_MESSAGE]);
+  const [floraState, setFloraState] = useState<FloraConversationState>({});
   const [inputQuery, setInputQuery] = useState('');
   const [isTyping, setIsTyping] = useState(false);
+  const [addedIds, setAddedIds] = useState<{ [id: string]: boolean }>({});
 
-  const currentSymptom = symptomsData.find((s) => s.id === selectedSymptomId) || symptomsData[0];
+  const chatScrollRef = useRef<HTMLDivElement>(null);
+
+  const plantCatalog = products.filter(isPlantProduct);
+  const selectedPlant = plantCatalog.find((p) => p.id === selectedPlantId);
+  const baseSymptom = CLINIC_SYMPTOMS.find((s) => s.id === selectedSymptomId) || CLINIC_SYMPTOMS[0];
+  const currentSymptom = getPlantTailoredSymptomPrescription(baseSymptom, selectedPlant);
+
+  const relatedAccessories = currentSymptom.accessoryIds
+    .map((id) => products.find((p) => p.id === id))
+    .filter((p): p is Product => Boolean(p));
+
+  useEffect(() => {
+    if (chatScrollRef.current && activeTab === 'chat') {
+      chatScrollRef.current.scrollTop = chatScrollRef.current.scrollHeight;
+    }
+  }, [messages, isTyping, activeTab]);
+
+  const handleAddSuggestedToCart = (product: Product) => {
+    addToCart(product, 1);
+    setAddedIds((prev) => ({ ...prev, [product.id]: true }));
+    setTimeout(() => {
+      setAddedIds((prev) => ({ ...prev, [product.id]: false }));
+    }, 1800);
+  };
 
   const handleSendMessage = (textToSend?: string) => {
     const query = (textToSend || inputQuery).trim();
-    if (!query) return;
+    if (!query || isTyping) return;
 
-    const userMsg = {
-      sender: 'user' as const,
+    const userMsg: ChatMessage = {
+      sender: 'user',
       text: query,
       time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
     };
@@ -262,53 +152,68 @@ const PlantCareAssistant: React.FC = () => {
     setIsTyping(true);
 
     setTimeout(() => {
-      const answer = generateAIAnswer(query);
+      const response = generateDrFloraResponse(query, products, floraState);
+      setFloraState(response.nextState);
       setMessages((prev) => [
         ...prev,
         {
           sender: 'bot',
-          text: answer,
+          text: response.text,
+          suggestedProducts: response.suggestedProducts,
+          quickReplies: response.quickReplies,
           time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
         },
       ]);
       setIsTyping(false);
-    }, 600);
+    }, 350);
+  };
+
+  const handleAskInChatFromClinic = () => {
+    const plantLabel = selectedPlant ? selectedPlant.name : 'my houseplant';
+    const prompt = `${plantLabel} has ${currentSymptom.label.toLowerCase()}`;
+    setActiveTab('chat');
+    setTimeout(() => handleSendMessage(prompt), 50);
+  };
+
+  const handleResetChat = () => {
+    setMessages([INITIAL_BOT_MESSAGE]);
+    setFloraState({});
   };
 
   return (
-    <section id="plant-care-assistant" className="py-20 lg:py-24 bg-white relative">
+    <section id="plant-care-assistant" className="py-16 lg:py-20 bg-white relative">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
         {/* Header */}
-        <div className="text-center max-w-3xl mx-auto mb-12">
+        <div className="text-center max-w-3xl mx-auto mb-10">
           <div className="inline-flex items-center gap-2 bg-emerald-100 text-emerald-800 px-4 py-2 rounded-full text-xs sm:text-sm font-semibold tracking-wide uppercase mb-4 shadow-sm">
             <Stethoscope className="w-4 h-4 text-emerald-700" />
-            <span>AI Botanical Doctor</span>
+            <span>AI Botanical Doctor & Advisor</span>
           </div>
           <h2 className="font-display text-3xl sm:text-4xl lg:text-5xl font-bold text-forest-900 tracking-tight mb-4">
             Plant Care Assistant & Clinic
           </h2>
           <p className="text-forest-700/80 text-base sm:text-lg leading-relaxed">
-            Spot leaves turning yellow, drooping, or showing pest spots? Diagnose plant ailments instantly with Dr. Flora AI and get actionable recovery steps.
+            Diagnose plant symptoms by species or chat interactively with Dr. Flora AI for accurate care steps and plant recommendations.
           </p>
 
           {/* Mode Tabs */}
-          <div className="inline-flex p-1.5 bg-gray-100 rounded-2xl mt-8 border border-gray-200">
+          <div className="inline-flex p-1.5 bg-gray-100 rounded-2xl mt-7 border border-gray-200">
             <button
               type="button"
               onClick={() => setActiveTab('clinic')}
-              className={`flex items-center gap-2 px-6 py-2.5 rounded-xl text-sm font-semibold transition-all ${
+              className={`flex items-center gap-2 px-5 sm:px-6 py-2.5 rounded-xl text-sm font-semibold transition-all ${
                 activeTab === 'clinic'
                   ? 'bg-white text-forest-900 shadow-md shadow-gray-200'
                   : 'text-gray-600 hover:text-gray-900'
               }`}
             >
               <Activity className="w-4 h-4 text-emerald-600" />
-              <span>Symptom Checker & Diagnosis</span>
+              <span>Symptom Checker</span>
             </button>
             <button
               type="button"
               onClick={() => setActiveTab('chat')}
-              className={`flex items-center gap-2 px-6 py-2.5 rounded-xl text-sm font-semibold transition-all ${
+              className={`flex items-center gap-2 px-5 sm:px-6 py-2.5 rounded-xl text-sm font-semibold transition-all ${
                 activeTab === 'chat'
                   ? 'bg-white text-forest-900 shadow-md shadow-gray-200'
                   : 'text-gray-600 hover:text-gray-900'
@@ -320,24 +225,24 @@ const PlantCareAssistant: React.FC = () => {
           </div>
         </div>
 
-        {/* TAB 1: Symptom Checker & Health Diagnosis */}
+        {/* TAB 1: Plant-Aware Symptom Checker */}
         {activeTab === 'clinic' && (
           <div className="animate-fade-in grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
-            {/* Left Column: Symptom Selector */}
+            {/* Left Column: Plant + Symptom Selector */}
             <div className="lg:col-span-5 space-y-4">
               <div className="bg-cream-50/70 p-5 rounded-2xl border border-cream-100">
                 <label className="block text-xs font-semibold uppercase tracking-wider text-forest-800 mb-2">
-                  Select Your Plant (Optional)
+                  Select Your Plant (Tailors Prescription)
                 </label>
                 <select
-                  value={selectedPlantName}
-                  onChange={(e) => setSelectedPlantName(e.target.value)}
+                  value={selectedPlantId}
+                  onChange={(e) => setSelectedPlantId(e.target.value)}
                   className="w-full bg-white border border-gray-200 rounded-xl px-4 py-2.5 text-sm text-gray-800 focus:ring-2 focus:ring-forest-600 outline-none"
                 >
-                  <option value="General Houseplant">🌿 General Houseplant</option>
-                  {products.map((p) => (
-                    <option key={p.id} value={p.name}>
-                      {p.name} ({p.category})
+                  <option value="general">🌿 General Houseplant</option>
+                  {plantCatalog.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name} ({p.sunlight})
                     </option>
                   ))}
                 </select>
@@ -347,7 +252,7 @@ const PlantCareAssistant: React.FC = () => {
                 <p className="text-xs font-bold uppercase tracking-wider text-gray-500 px-1">
                   What issue are you noticing?
                 </p>
-                {symptomsData.map((sym) => (
+                {CLINIC_SYMPTOMS.map((sym) => (
                   <button
                     key={sym.id}
                     type="button"
@@ -382,14 +287,14 @@ const PlantCareAssistant: React.FC = () => {
               </div>
             </div>
 
-            {/* Right Column: AI Diagnosis Prescription Card */}
+            {/* Right Column: Plant-Tailored AI Diagnosis Prescription Card */}
             <div className="lg:col-span-7 bg-white rounded-3xl border border-gray-200 shadow-xl shadow-forest-900/5 p-6 sm:p-8">
               <div className="flex flex-wrap items-center justify-between gap-3 pb-6 border-b border-gray-100">
                 <div className="flex items-center gap-3">
                   <span className="text-4xl">{currentSymptom.icon}</span>
                   <div>
                     <span className="text-xs font-bold uppercase tracking-wider text-forest-700">
-                      Prescription for {selectedPlantName}
+                      Prescription for {selectedPlant ? selectedPlant.name : 'General Houseplant'}
                     </span>
                     <h3 className="font-display text-2xl font-bold text-gray-900">
                       {currentSymptom.diagnosis}
@@ -455,28 +360,38 @@ const PlantCareAssistant: React.FC = () => {
                 </div>
               </div>
 
-              {/* Recommended Remedy Products */}
-              <div className="pt-4 border-t border-gray-100 flex flex-col sm:flex-row items-center justify-between gap-3">
-                <div className="text-xs text-gray-500">
-                  <span className="font-semibold text-gray-800">Helpful care products: </span>
-                  {currentSymptom.recommendedProducts.join(', ')}
+              {/* Real Store Care Products & Interactive Chat CTA */}
+              <div className="pt-4 border-t border-gray-100 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+                <div className="flex flex-wrap items-center gap-2 text-xs text-gray-600">
+                  <span className="font-semibold text-gray-800">Helpful essentials:</span>
+                  {relatedAccessories.map((acc) => (
+                    <Link
+                      key={acc.id}
+                      to={`/product/${acc.id}`}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-forest-50 hover:bg-forest-100 text-forest-800 font-medium border border-forest-200 transition-colors"
+                    >
+                      <span>{acc.name}</span>
+                      <ExternalLink className="w-3 h-3" />
+                    </Link>
+                  ))}
                 </div>
 
-                <Link
-                  to="/shop"
-                  className="inline-flex items-center gap-1.5 px-4 py-2 bg-forest-700 hover:bg-forest-800 text-white rounded-xl text-xs font-semibold transition-colors"
+                <button
+                  type="button"
+                  onClick={handleAskInChatFromClinic}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 bg-forest-700 hover:bg-forest-800 text-white rounded-xl text-xs font-semibold transition-colors whitespace-nowrap"
                 >
-                  <span>Browse Plant Care Essentials</span>
-                  <ExternalLink className="w-3.5 h-3.5" />
-                </Link>
+                  <MessageSquare className="w-3.5 h-3.5" />
+                  <span>Ask Dr. Flora Follow-Up</span>
+                </button>
               </div>
             </div>
           </div>
         )}
 
-        {/* TAB 2: AI Botanical Chatbot */}
+        {/* TAB 2: Interactive AI Botanical Chatbot */}
         {activeTab === 'chat' && (
-          <div className="animate-fade-in max-w-4xl mx-auto bg-white rounded-3xl border border-gray-200 shadow-xl shadow-forest-900/5 overflow-hidden flex flex-col h-[600px]">
+          <div className="animate-fade-in max-w-4xl mx-auto bg-white rounded-3xl border border-gray-200 shadow-xl shadow-forest-900/5 overflow-hidden flex flex-col h-[620px]">
             {/* Chat Header */}
             <div className="p-4 sm:p-5 bg-forest-900 text-white flex items-center justify-between">
               <div className="flex items-center gap-3">
@@ -488,21 +403,15 @@ const PlantCareAssistant: React.FC = () => {
                     Dr. Flora AI
                     <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
                   </h3>
-                  <p className="text-xs text-emerald-200">Avarna Botanical Intelligence • 24/7 Care Support</p>
+                  <p className="text-xs text-emerald-200">
+                    Interactive Plant Advisor & Doctor • Live Catalog Matchmaker
+                  </p>
                 </div>
               </div>
 
               <button
                 type="button"
-                onClick={() =>
-                  setMessages([
-                    {
-                      sender: 'bot',
-                      text: "Hello! 🌿 I am Dr. Flora, Avarna's AI Botanist. How can I help your green companions thrive today?",
-                      time: 'Just now',
-                    },
-                  ])
-                }
+                onClick={handleResetChat}
                 className="text-xs text-forest-300 hover:text-white flex items-center gap-1 transition-colors"
               >
                 <RefreshCw className="w-3.5 h-3.5" />
@@ -511,20 +420,117 @@ const PlantCareAssistant: React.FC = () => {
             </div>
 
             {/* Chat Messages Log */}
-            <div className="flex-1 p-4 sm:p-6 overflow-y-auto space-y-4 bg-gray-50/50">
+            <div
+              ref={chatScrollRef}
+              className="flex-1 p-4 sm:p-6 overflow-y-auto space-y-4 bg-gray-50/50"
+            >
               {messages.map((msg, index) => (
                 <div
                   key={index}
-                  className={`flex ${msg.sender === 'user' ? 'justify-end' : 'justify-start'}`}
+                  className={`flex flex-col ${msg.sender === 'user' ? 'items-end' : 'items-start'}`}
                 >
                   <div
-                    className={`max-w-[85%] sm:max-w-[75%] rounded-2xl p-4 text-sm leading-relaxed ${
+                    className={`max-w-[88%] sm:max-w-[78%] rounded-2xl p-4 text-sm leading-relaxed ${
                       msg.sender === 'user'
                         ? 'bg-forest-700 text-white rounded-tr-none shadow-md shadow-forest-700/20'
                         : 'bg-white text-gray-800 border border-gray-200 rounded-tl-none shadow-sm'
                     }`}
                   >
-                    <div className="whitespace-pre-line">{msg.text}</div>
+                    <div>
+                      {msg.sender === 'bot' ? renderFormattedText(msg.text) : msg.text}
+                    </div>
+
+                    {/* Interactive Suggested Plant Cards inside Chat */}
+                    {msg.sender === 'bot' &&
+                      msg.suggestedProducts &&
+                      msg.suggestedProducts.length > 0 && (
+                        <div className="mt-3 pt-3 border-t border-gray-100 space-y-2.5">
+                          {msg.suggestedProducts.map(({ product, score, reasons }) => {
+                            const isAdded = addedIds[product.id];
+                            return (
+                              <div
+                                key={product.id}
+                                className="flex items-center gap-3 p-2.5 rounded-xl bg-cream-50/80 border border-forest-100 hover:border-forest-300 transition-colors"
+                              >
+                                <Link
+                                  to={`/product/${product.id}`}
+                                  className="w-14 h-16 rounded-lg overflow-hidden flex-shrink-0 bg-gray-100"
+                                >
+                                  <img
+                                    src={product.image}
+                                    alt={product.name}
+                                    className="w-full h-full object-cover"
+                                  />
+                                </Link>
+
+                                <div className="flex-1 min-w-0">
+                                  <div className="flex items-center gap-2">
+                                    <Link
+                                      to={`/product/${product.id}`}
+                                      className="font-semibold text-gray-900 text-xs sm:text-sm hover:text-forest-700 truncate"
+                                    >
+                                      {product.name}
+                                    </Link>
+                                    {score && (
+                                      <span className="inline-flex items-center gap-0.5 text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-forest-800 text-amber-300 flex-shrink-0">
+                                        <Sparkles className="w-2.5 h-2.5" />
+                                        {score}%
+                                      </span>
+                                    )}
+                                  </div>
+                                  <p className="text-[11px] text-gray-500 truncate">
+                                    {reasons.join(' • ')}
+                                  </p>
+                                  <div className="mt-1 flex items-center gap-2">
+                                    <span className="text-xs font-bold text-forest-800">
+                                      {formatPrice(product.price)}
+                                    </span>
+                                    {product.petFriendly && (
+                                      <span className="text-[10px] bg-emerald-100 text-emerald-800 px-1.5 py-0.5 rounded-full font-medium">
+                                        Pet-Safe
+                                      </span>
+                                    )}
+                                  </div>
+                                </div>
+
+                                <div className="flex flex-col gap-1.5 flex-shrink-0">
+                                  <button
+                                    type="button"
+                                    onClick={() => handleAddSuggestedToCart(product)}
+                                    disabled={!product.inStock}
+                                    className={`px-2.5 py-1.5 rounded-lg text-[11px] font-semibold flex items-center gap-1 transition-colors ${
+                                      isAdded
+                                        ? 'bg-emerald-600 text-white'
+                                        : product.inStock
+                                        ? 'bg-forest-700 hover:bg-forest-800 text-white'
+                                        : 'bg-gray-200 text-gray-400 cursor-not-allowed'
+                                    }`}
+                                  >
+                                    {isAdded ? (
+                                      <>
+                                        <Check className="w-3 h-3" />
+                                        <span>Added</span>
+                                      </>
+                                    ) : (
+                                      <>
+                                        <ShoppingBag className="w-3 h-3" />
+                                        <span>Add</span>
+                                      </>
+                                    )}
+                                  </button>
+                                  <Link
+                                    to={`/product/${product.id}`}
+                                    className="text-[11px] text-center font-medium text-forest-700 hover:underline"
+                                  >
+                                    Details
+                                  </Link>
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+
                     <div
                       className={`text-[10px] mt-2 text-right ${
                         msg.sender === 'user' ? 'text-forest-200' : 'text-gray-400'
@@ -533,6 +539,26 @@ const PlantCareAssistant: React.FC = () => {
                       {msg.time}
                     </div>
                   </div>
+
+                  {/* Interactive Contextual Quick-Reply Chips on the latest bot message */}
+                  {msg.sender === 'bot' &&
+                    index === messages.length - 1 &&
+                    msg.quickReplies &&
+                    msg.quickReplies.length > 0 &&
+                    !isTyping && (
+                      <div className="mt-2 flex flex-wrap gap-1.5 max-w-[88%]">
+                        {msg.quickReplies.map((reply, rIdx) => (
+                          <button
+                            key={rIdx}
+                            type="button"
+                            onClick={() => handleSendMessage(reply)}
+                            className="px-3 py-1.5 rounded-full bg-emerald-50 hover:bg-forest-700 text-forest-800 hover:text-white text-xs font-medium transition-colors border border-emerald-200"
+                          >
+                            {reply}
+                          </button>
+                        ))}
+                      </div>
+                    )}
                 </div>
               ))}
 
@@ -557,7 +583,7 @@ const PlantCareAssistant: React.FC = () => {
             {/* Preset Questions Chips */}
             <div className="p-3 bg-white border-t border-gray-100 flex items-center gap-2 overflow-x-auto scrollbar-none">
               <span className="text-[11px] font-bold uppercase text-gray-400 whitespace-nowrap px-1">
-                Frequent:
+                Try asking:
               </span>
               {presetQuestions.map((q, idx) => (
                 <button
@@ -584,7 +610,7 @@ const PlantCareAssistant: React.FC = () => {
                   type="text"
                   value={inputQuery}
                   onChange={(e) => setInputQuery(e.target.value)}
-                  placeholder="Ask any plant care question (e.g., 'Peace lily leaves drooping', 'Fertilizer schedule')..."
+                  placeholder="Ask for suggestions ('low-light pet-safe plant under 500') or care ('Snake plant yellow leaves')..."
                   className="flex-1 px-4 py-3 bg-gray-50 border border-gray-200 rounded-xl text-sm text-gray-900 focus:bg-white focus:ring-2 focus:ring-forest-600 focus:border-forest-600 outline-none"
                 />
                 <button

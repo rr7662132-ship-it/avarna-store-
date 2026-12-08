@@ -21,6 +21,7 @@ import { useCart } from '../../contexts/CartContext';
 import { useWishlist } from '../../contexts/WishlistContext';
 import { Product } from '../../types';
 import { formatPrice } from '../../utils/format';
+import { scoreAndRecommendPlants, FloraCriteria } from '../../utils/drFloraEngine';
 
 interface QuizState {
   light: 'low' | 'bright-indirect' | 'direct' | 'bathroom' | 'desk';
@@ -171,128 +172,21 @@ const PlantRecommendationAI: React.FC = () => {
     }, 2000);
   };
 
-  // AI Matching Algorithm
+  // AI Matching Algorithm (shared botanical scoring engine)
   const recommendations = useMemo(() => {
     if (!products || products.length === 0) return [];
 
-    return products
-      .map((product) => {
-        let score = 70; // baseline score
-        const reasons: string[] = [];
+    const criteria: FloraCriteria = {
+      light: quiz.light,
+      experience: quiz.experience,
+      petFriendly: quiz.petFriendly === 'required',
+      airPurifying: quiz.goal === 'clean-air',
+      statement: quiz.goal === 'statement',
+      flowering: quiz.goal === 'flowering',
+      luck: quiz.goal === 'luck',
+    };
 
-        // 1. Lighting compatibility
-        const productSunlight = (product.sunlight || '').toLowerCase();
-        if (quiz.light === 'low') {
-          if (productSunlight.includes('low') || productSunlight.includes('indirect')) {
-            score += 15;
-            reasons.push('Thrives in dim and low-light spaces');
-          }
-        } else if (quiz.light === 'bright-indirect') {
-          if (productSunlight.includes('bright') || productSunlight.includes('indirect')) {
-            score += 15;
-            reasons.push('Loves filtered bright window light');
-          }
-        } else if (quiz.light === 'direct') {
-          if (productSunlight.includes('direct') || productSunlight.includes('sun')) {
-            score += 15;
-            reasons.push('Basks happily in warm direct sun');
-          }
-        } else if (quiz.light === 'bathroom') {
-          if (
-            product.category === 'indoor' ||
-            product.tags?.includes('tropical') ||
-            productSunlight.includes('indirect')
-          ) {
-            score += 12;
-            reasons.push('Naturally loves warm bathroom humidity');
-          }
-        } else if (quiz.light === 'desk') {
-          if (
-            product.category === 'succulents' ||
-            product.difficulty === 'Easy' ||
-            product.name.toLowerCase().includes('money') ||
-            product.name.toLowerCase().includes('bonsai')
-          ) {
-            score += 12;
-            reasons.push('Compact & neat for desk workspaces');
-          }
-        }
-
-        // 2. Experience / Care compatibility
-        if (quiz.experience === 'beginner') {
-          if (product.difficulty === 'Easy') {
-            score += 15;
-            reasons.push('Ultra resilient & very forgiving of missed waterings');
-          } else if (product.difficulty === 'Moderate') {
-            score += 5;
-          }
-        } else if (quiz.experience === 'moderate') {
-          score += 10;
-          reasons.push('Fits a regular weekly watering rhythm');
-        } else {
-          score += 10;
-          reasons.push('Great plant to prune and develop foliage');
-        }
-
-        // 3. Pet safety
-        if (quiz.petFriendly === 'required') {
-          if (product.petFriendly) {
-            score += 18;
-            reasons.push('100% Non-toxic & certified safe for dogs and cats');
-          } else {
-            score -= 35; // heavily penalize toxic plants if pet friendly is required
-          }
-        }
-
-        // 4. Primary goal
-        if (quiz.goal === 'clean-air') {
-          if (product.airPurifying || product.category === 'air-purifying') {
-            score += 15;
-            reasons.push('NASA certified air filter for indoor toxins');
-          }
-        } else if (quiz.goal === 'flowering') {
-          if (
-            product.category === 'flowering' ||
-            product.name.toLowerCase().includes('peace') ||
-            product.name.toLowerCase().includes('anthurium') ||
-            product.name.toLowerCase().includes('orchid')
-          ) {
-            score += 15;
-            reasons.push('Generates magnificent decorative blossoms');
-          }
-        } else if (quiz.goal === 'luck') {
-          if (
-            product.name.toLowerCase().includes('money') ||
-            product.name.toLowerCase().includes('jade') ||
-            product.name.toLowerCase().includes('bamboo') ||
-            product.name.toLowerCase().includes('rubber')
-          ) {
-            score += 15;
-            reasons.push('Revered for auspicious Vastu & Feng Shui harmony');
-          }
-        } else if (quiz.goal === 'statement') {
-          if (
-            product.name.toLowerCase().includes('monstera') ||
-            product.name.toLowerCase().includes('palm') ||
-            product.name.toLowerCase().includes('fig') ||
-            product.category === 'indoor'
-          ) {
-            score += 12;
-            reasons.push('Bold architectural silhouette with dramatic leaves');
-          }
-        }
-
-        // Normalize score between 80% and 99%
-        const normalizedScore = Math.min(99, Math.max(82, score));
-
-        return {
-          product,
-          score: normalizedScore,
-          reasons: reasons.slice(0, 2),
-        };
-      })
-      .sort((a, b) => b.score - a.score)
-      .slice(0, 4);
+    return scoreAndRecommendPlants(products, criteria, 4);
   }, [products, quiz]);
 
   return (
