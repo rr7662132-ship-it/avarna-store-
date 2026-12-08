@@ -206,6 +206,11 @@ const ProductForm: React.FC<ProductFormProps> = ({ product, onSave, onCancel }) 
     e.preventDefault();
     if (!validate()) return;
 
+    const mainImg = formData.image.trim();
+    const cleanedGallery = formData.images
+      .map((img) => img.trim())
+      .filter((img) => img && img !== product?.image && img !== mainImg);
+
     const productData: Product = {
       id: product?.id || generateId(),
       name: formData.name.trim(),
@@ -214,8 +219,8 @@ const ProductForm: React.FC<ProductFormProps> = ({ product, onSave, onCancel }) 
       originalPrice: formData.originalPrice || undefined,
       description: formData.description.trim(),
       longDescription: formData.longDescription.trim() || undefined,
-      image: formData.image.trim(),
-      images: formData.images.length > 0 ? formData.images : undefined,
+      image: mainImg,
+      images: [mainImg, ...cleanedGallery],
       stockCount: formData.stockCount,
       inStock: formData.inStock,
       sunlight: formData.sunlight as 'Low Light' | 'Indirect Light' | 'Bright Indirect' | 'Direct Sunlight' | 'Partial Shade',

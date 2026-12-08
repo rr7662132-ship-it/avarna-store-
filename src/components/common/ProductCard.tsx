@@ -46,6 +46,14 @@ const ProductCard: React.FC<ProductCardProps> = ({ product, className = '' }) =>
           src={product.image}
           alt={product.name}
           className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-110"
+          onError={(e) => {
+            const target = e.currentTarget;
+            if (!target.dataset.fallbackApplied) {
+              target.dataset.fallbackApplied = 'true';
+              target.src =
+                'https://images.unsplash.com/photo-1463936575829-25148e1db1b8?w=800&auto=format&fit=crop&q=80';
+            }
+          }}
         />
 
         {/* Overlay on hover */}

@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import {
   ChevronRight,
@@ -41,6 +41,10 @@ const ProductDetailPage: React.FC = () => {
   const [isZooming, setIsZooming] = useState(false);
   const [zoomPosition, setZoomPosition] = useState({ x: 50, y: 50 });
 
+  useEffect(() => {
+    setSelectedImageIndex(0);
+  }, [id]);
+
   const product = useMemo(
     () => products.find((p) => p.id === id),
     [products, id]
@@ -60,11 +64,14 @@ const ProductDetailPage: React.FC = () => {
 
   const images: string[] = useMemo(() => {
     if (!product) return [];
-    if (product.images && product.images.length > 0) return product.images;
-    return product.image ? [product.image] : [];
+    const combined = [
+      ...(product.image ? [product.image] : []),
+      ...(product.images || []),
+    ].filter(Boolean);
+    return Array.from(new Set(combined));
   }, [product]);
 
-  const currentImage = images[selectedImageIndex] ?? '';
+  const currentImage = images[selectedImageIndex] ?? product?.image ?? '';
 
   const wishlisted = product ? isInWishlist(product.id) : false;
 
@@ -203,6 +210,16 @@ const ProductDetailPage: React.FC = () => {
                   src={currentImage}
                   alt={product.name}
                   className="h-full w-full object-cover transition-transform duration-300"
+                  onError={(e) => {
+                    const target = e.currentTarget;
+                    if (product.image && target.src !== product.image && currentImage !== product.image) {
+                      target.src = product.image;
+                    } else if (!target.dataset.fallbackApplied) {
+                      target.dataset.fallbackApplied = 'true';
+                      target.src =
+                        'https://images.unsplash.com/photo-1463936575829-25148e1db1b8?w=800&auto=format&fit=crop&q=80';
+                    }
+                  }}
                   style={
                     isZooming
                       ? {
