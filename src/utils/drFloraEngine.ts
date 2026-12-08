@@ -1,8 +1,15 @@
 import { Product } from '../types';
 
+export type WateringLevel = 'low' | 'moderate' | 'high';
+export type SoilType = 'sandy-gritty' | 'loamy-well-draining' | 'peat-moisture' | 'bark-hydro';
+export type MaintenanceLevel = 'easy' | 'moderate' | 'expert';
+
 export interface FloraCriteria {
   light?: 'low' | 'bright-indirect' | 'direct' | 'bathroom' | 'desk';
   experience?: 'beginner' | 'moderate' | 'expert';
+  maintenance?: MaintenanceLevel;
+  watering?: WateringLevel;
+  soil?: SoilType;
   petFriendly?: boolean;
   airPurifying?: boolean;
   flowering?: boolean;
@@ -19,6 +26,13 @@ export interface FloraCriteria {
   accessory?: boolean;
 }
 
+export interface RecommendedPlant {
+  product: Product;
+  score: number;
+  reasons: string[];
+  explanation: string;
+}
+
 export interface FloraConversationState {
   lastCriteria?: FloraCriteria;
   lastPlantId?: string;
@@ -32,6 +46,7 @@ export interface FloraResponse {
     product: Product;
     score?: number;
     reasons: string[];
+    explanation?: string;
   }>;
   quickReplies?: string[];
   nextState: FloraConversationState;
@@ -98,38 +113,226 @@ export function getPlantCareGroup(product: Product): PlantCareGroup {
   const name = product.name.toLowerCase();
   const cat = product.category.toLowerCase();
 
-  if (id.includes('lucky-bamboo') || name.includes('lucky bamboo')) {
+  if (name.includes('lucky bamboo') || (id.includes('lucky-bamboo') && !name.includes('palm'))) {
     return 'water-hydro';
   }
-  if (id.includes('orchid') || name.includes('orchid')) {
+  if (name.includes('orchid') || (id.includes('orchid') && !name.includes('jasmine'))) {
     return 'epiphyte-orchid';
   }
   if (
     cat === 'succulents' ||
-    id.includes('snake-plant') ||
-    id.includes('zz-plant') ||
     name.includes('cactus') ||
     name.includes('aloe') ||
     name.includes('jade') ||
     name.includes('echeveria') ||
-    name.includes('string of pearls')
+    name.includes('string of pearls') ||
+    name.includes('snake plant') ||
+    name.includes('sansevieria') ||
+    name.includes('zz plant') ||
+    name.includes('zamioculcas')
   ) {
     return 'succulent-drought';
   }
   if (
-    id.includes('fern') ||
-    id.includes('peace-lily') ||
-    id.includes('anthurium') ||
-    id.includes('areca-palm') ||
-    id.includes('bamboo-palm') ||
-    id.includes('english-ivy')
+    name.includes('fern') ||
+    name.includes('peace lily') ||
+    name.includes('anthurium') ||
+    name.includes('areca palm') ||
+    name.includes('bamboo palm') ||
+    name.includes('english ivy') ||
+    name.includes('calathea') ||
+    name.includes('terrarium')
   ) {
     return 'humidity-fern';
   }
-  if (cat === 'outdoor' || (cat === 'flowering' && isDirectSunlight(product.sunlight))) {
+  if (
+    cat === 'outdoor' ||
+    isDirectSunlight(product.sunlight) ||
+    name.includes('bougainvillea') ||
+    name.includes('hibiscus') ||
+    name.includes('jasmine') ||
+    name.includes('mogra') ||
+    name.includes('parijat') ||
+    name.includes('marigold') ||
+    name.includes('allamanda') ||
+    name.includes('tulsi') ||
+    name.includes('curry')
+  ) {
     return 'sun-bloomer';
   }
   return 'foliage-tropical';
+}
+
+export function getPlantWateringLevel(product: Product): WateringLevel {
+  const w = (product.watering || '').toLowerCase();
+  const group = getPlantCareGroup(product);
+  const name = product.name.toLowerCase();
+
+  if (
+    w.includes('2-3 weeks') ||
+    w.includes('once a month') ||
+    w.includes('sparingly') ||
+    w.includes('drought') ||
+    w.includes('soak and dry') ||
+    w.includes('dry completely') ||
+    w.includes('infrequently') ||
+    w.includes('shrivel') ||
+    name.includes('bougainvillea') ||
+    group === 'succulent-drought'
+  ) {
+    return 'low';
+  }
+
+  if (
+    w.includes('daily') ||
+    w.includes('2-3 times') ||
+    w.includes('consistently moist') ||
+    w.includes('evenly moist') ||
+    w.includes('keep soil moist') ||
+    w.includes('mist daily') ||
+    name.includes('hibiscus') ||
+    name.includes('fern') ||
+    name.includes('peace lily') ||
+    name.includes('areca palm') ||
+    name.includes('african violet') ||
+    name.includes('tulsi')
+  ) {
+    return 'high';
+  }
+
+  return 'moderate';
+}
+
+export function getPlantSoilTypes(product: Product): SoilType[] {
+  const group = getPlantCareGroup(product);
+  const name = product.name.toLowerCase();
+
+  if (group === 'epiphyte-orchid' || group === 'water-hydro') {
+    return ['bark-hydro'];
+  }
+  if (group === 'succulent-drought') {
+    if (name.includes('snake') || name.includes('zz') || name.includes('zamioculcas')) {
+      return ['sandy-gritty', 'loamy-well-draining'];
+    }
+    return ['sandy-gritty'];
+  }
+  if (group === 'humidity-fern') {
+    if (name.includes('areca') || name.includes('bamboo palm')) {
+      return ['peat-moisture', 'loamy-well-draining'];
+    }
+    return ['peat-moisture'];
+  }
+  if (name.includes('african violet') || name.includes('hibiscus') || name.includes('tulsi')) {
+    return ['loamy-well-draining', 'peat-moisture'];
+  }
+  return ['loamy-well-draining'];
+}
+
+export function getSoilDisplayLabel(soil: SoilType): string {
+  switch (soil) {
+    case 'sandy-gritty':
+      return 'Sandy / Gritty Mix';
+    case 'loamy-well-draining':
+      return 'Well-Draining Loamy Mix';
+    case 'peat-moisture':
+      return 'Moisture-Retentive Cocopeat';
+    case 'bark-hydro':
+      return 'Chunky Bark / Hydro';
+  }
+}
+
+export function isOutdoorSuitable(product: Product): boolean {
+  const name = product.name.toLowerCase();
+  if (product.category === 'outdoor' || isDirectSunlight(product.sunlight)) return true;
+  return (
+    name.includes('bougainvillea') ||
+    name.includes('hibiscus') ||
+    name.includes('jasmine') ||
+    name.includes('mogra') ||
+    name.includes('parijat') ||
+    name.includes('tulsi') ||
+    name.includes('curry') ||
+    name.includes('marigold') ||
+    name.includes('allamanda') ||
+    name.includes('echeveria') ||
+    name.includes('cactus') ||
+    name.includes('jade') ||
+    name.includes('aloe') ||
+    name.includes('croton')
+  );
+}
+
+export function isIndoorSuitable(product: Product): boolean {
+  const name = product.name.toLowerCase();
+  if (
+    name.includes('bougainvillea') ||
+    name.includes('hibiscus') ||
+    name.includes('jasmine') ||
+    name.includes('mogra') ||
+    name.includes('parijat') ||
+    name.includes('tulsi') ||
+    name.includes('curry') ||
+    name.includes('marigold') ||
+    name.includes('allamanda')
+  ) {
+    return false;
+  }
+  if (product.category === 'outdoor') return false;
+  return true;
+}
+
+export function isCompactPlant(product: Product): boolean {
+  const name = product.name.toLowerCase();
+  const size = (product.size || '').toLowerCase();
+  if (size.includes('large')) return false;
+  if (
+    name.includes('fiddle leaf') ||
+    name.includes('areca palm') ||
+    name.includes('monstera') ||
+    name.includes('bamboo palm') ||
+    name.includes('bougainvillea') ||
+    name.includes('hibiscus')
+  ) {
+    return false;
+  }
+  return (
+    size.includes('small') ||
+    product.category === 'succulents' ||
+    name.includes('jade') ||
+    name.includes('lucky bamboo') ||
+    name.includes('snake') ||
+    name.includes('zz') ||
+    name.includes('african violet') ||
+    name.includes('spider') ||
+    name.includes('pothos') ||
+    name.includes('money plant') ||
+    name.includes('aloe') ||
+    name.includes('echeveria') ||
+    name.includes('string of pearls') ||
+    name.includes('terrarium') ||
+    name.includes('aglaonema') ||
+    name.includes('chinese evergreen')
+  );
+}
+
+export function isBloomingPlant(product: Product): boolean {
+  const name = product.name.toLowerCase();
+  const tags = (product.tags || []).map((t) => t.toLowerCase());
+  return (
+    product.category === 'flowering' ||
+    tags.some((t) => t.includes('flower') || t.includes('bloom')) ||
+    name.includes('bougainvillea') ||
+    name.includes('hibiscus') ||
+    name.includes('jasmine') ||
+    name.includes('mogra') ||
+    name.includes('parijat') ||
+    name.includes('marigold') ||
+    name.includes('peace lily') ||
+    name.includes('orchid') ||
+    name.includes('anthurium') ||
+    name.includes('african violet') ||
+    name.includes('allamanda')
+  );
 }
 
 /* ------------------------------------------------------------------ */
@@ -198,11 +401,19 @@ export function findMentionedProducts(query: string, products: Product[]): Produ
 /*  Shared Recommendation Scoring Engine                               */
 /* ------------------------------------------------------------------ */
 
+function getMaintenanceScoreLevel(criteria: FloraCriteria): MaintenanceLevel | undefined {
+  if (criteria.maintenance) return criteria.maintenance;
+  if (criteria.experience === 'beginner') return 'easy';
+  if (criteria.experience === 'moderate') return 'moderate';
+  if (criteria.experience === 'expert') return 'expert';
+  return undefined;
+}
+
 export function scoreAndRecommendPlants(
   products: Product[],
   criteria: FloraCriteria,
   limit = 4
-): Array<{ product: Product; score: number; reasons: string[] }> {
+): RecommendedPlant[] {
   const pool = products.filter((p) => {
     if (criteria.accessory) return p.category === 'pots-accessories';
     return isPlantProduct(p);
@@ -210,187 +421,242 @@ export function scoreAndRecommendPlants(
 
   if (pool.length === 0) return [];
 
-  // Strict filters where appropriate, with safe fallback if zero items match
-  let candidates = pool;
+  const reqMaintenance = getMaintenanceScoreLevel(criteria);
 
-  if (criteria.petFriendly) {
-    const petSafeOnly = candidates.filter((p) => p.petFriendly === true);
-    if (petSafeOnly.length > 0) candidates = petSafeOnly;
-  }
+  // Strict hard eligibility filter — avoid ALL unsuitable plants!
+  const eligible = pool.filter((product) => {
+    const sun = product.sunlight || '';
+    const group = getPlantCareGroup(product);
+    const wateringLevel = getPlantWateringLevel(product);
+    const soils = getPlantSoilTypes(product);
 
-  if (criteria.budgetMax !== undefined) {
-    const withinBudget = candidates.filter((p) => p.price <= criteria.budgetMax!);
-    if (withinBudget.length > 0) candidates = withinBudget;
-  }
+    // 1. Pet safety (hard exclusion when required)
+    if (criteria.petFriendly && product.petFriendly !== true) {
+      return false;
+    }
 
-  if (criteria.budgetMin !== undefined) {
-    const aboveMin = candidates.filter((p) => p.price >= criteria.budgetMin!);
-    if (aboveMin.length > 0) candidates = aboveMin;
-  }
+    // 2. Budget bounds
+    if (criteria.budgetMax !== undefined && product.price > criteria.budgetMax) {
+      return false;
+    }
+    if (criteria.budgetMin !== undefined && product.price < criteria.budgetMin) {
+      return false;
+    }
 
-  if (criteria.outdoor && !criteria.indoor) {
-    const outdoorPool = candidates.filter(
-      (p) => p.category === 'outdoor' || isDirectSunlight(p.sunlight)
-    );
-    if (outdoorPool.length > 0) candidates = outdoorPool;
-  }
+    // 3. Indoor / Outdoor conditions
+    if (criteria.outdoor && !criteria.indoor) {
+      if (!isOutdoorSuitable(product)) return false;
+    }
+    if (criteria.indoor && !criteria.outdoor) {
+      if (!isIndoorSuitable(product)) return false;
+    }
 
-  if (criteria.indoor && !criteria.outdoor) {
-    const indoorPool = candidates.filter(
-      (p) => p.category !== 'outdoor' && !isDirectSunlight(p.sunlight)
-    );
-    if (indoorPool.length > 0) candidates = indoorPool;
-  }
+    // 4. Sunlight suitability (word-safe, never recommend shade plants for direct sun or cacti for dark corners)
+    if (criteria.light === 'low') {
+      if (isDirectSunlight(sun)) return false;
+      if (product.category === 'succulents') return false;
+      if (!isLowLight(sun) && !(isIndirectLight(sun) && !sun.toLowerCase().includes('bright'))) {
+        return false;
+      }
+    } else if (criteria.light === 'bright-indirect') {
+      if (isDirectSunlight(sun) && !['echeveria', 'aloe-vera', 'jade-plant'].includes(product.id)) {
+        return false;
+      }
+      if (product.category === 'outdoor') return false;
+    } else if (criteria.light === 'direct') {
+      if (!isDirectSunlight(sun) && !['aloe-vera', 'jade-plant'].includes(product.id)) {
+        return false;
+      }
+    } else if (criteria.light === 'bathroom') {
+      if (group === 'succulent-drought' || isDirectSunlight(sun) || product.category === 'outdoor') {
+        return false;
+      }
+      if (group !== 'humidity-fern' && group !== 'foliage-tropical') {
+        return false;
+      }
+    } else if (criteria.light === 'desk') {
+      if (!isCompactPlant(product) || product.category === 'outdoor') {
+        return false;
+      }
+      if (isDirectSunlight(sun) && product.category !== 'succulents') {
+        return false;
+      }
+    }
 
-  const scored = candidates.map((product) => {
-    let score = 62;
+    // 5. Watering needs (prevent rot/drought mismatches!)
+    if (criteria.watering === 'low' && wateringLevel !== 'low') {
+      return false;
+    }
+    if (criteria.watering === 'moderate' && wateringLevel !== 'moderate') {
+      return false;
+    }
+    if (criteria.watering === 'high' && wateringLevel !== 'high') {
+      return false;
+    }
+
+    // 6. Soil type suitability
+    if (criteria.soil && !soils.includes(criteria.soil)) {
+      return false;
+    }
+
+    // 7. Maintenance / Difficulty level
+    if (reqMaintenance === 'easy' && product.difficulty !== 'Easy') {
+      return false;
+    }
+    if (reqMaintenance === 'moderate' && product.difficulty === 'Expert') {
+      return false;
+    }
+    if (reqMaintenance === 'expert' && product.difficulty === 'Easy') {
+      return false;
+    }
+
+    // 8. Explicit category/goal requirements
+    if (criteria.flowering && !isBloomingPlant(product)) {
+      return false;
+    }
+    if (criteria.airPurifying && !product.airPurifying && product.category !== 'air-purifying') {
+      return false;
+    }
+    if (criteria.succulent && product.category !== 'succulents' && group !== 'succulent-drought') {
+      return false;
+    }
+
+    return true;
+  });
+
+  if (eligible.length === 0) return [];
+
+  const scored: RecommendedPlant[] = eligible.map((product) => {
+    let score = 58;
     const reasons: string[] = [];
+    const explanationParts: string[] = [];
     const sun = product.sunlight || '';
     const n = product.name.toLowerCase();
     const desc = (product.description || '').toLowerCase();
     const tags = (product.tags || []).map((t) => t.toLowerCase());
     const group = getPlantCareGroup(product);
+    const wateringLevel = getPlantWateringLevel(product);
+    const soils = getPlantSoilTypes(product);
 
-    // Stock availability boost
     if (product.inStock) {
       score += 5;
     } else {
-      score -= 15;
+      score -= 18;
     }
 
-    // 1. Lighting match (word-safe, no 'indirect' matching 'direct'!)
+    // 1. Indoor / Outdoor + Sunlight match
     if (criteria.light === 'low') {
       if (isLowLight(sun)) {
-        score += 22;
-        reasons.push(`Thrives in ${sun.toLowerCase()} & dim rooms`);
-      } else if (isIndirectLight(sun) && !sun.toLowerCase().includes('bright')) {
-        score += 14;
-        reasons.push('Adapts well to low-to-medium indoor light');
-      } else if (isDirectSunlight(sun)) {
-        score -= 22;
+        score += 16;
+        reasons.push(`True ${sun.toLowerCase()} tolerance`);
+        explanationParts.push(`thrives naturally in low-light indoor corners`);
       } else {
-        score += 4;
+        score += 8;
+        reasons.push(`Adapts well to indirect low light`);
+        explanationParts.push(`handles shaded indoor light comfortably`);
       }
     } else if (criteria.light === 'bright-indirect') {
       if (sun.toLowerCase().includes('bright') && isIndirectLight(sun)) {
-        score += 20;
-        reasons.push('Loves bright, filtered window light');
+        score += 16;
+        reasons.push('Loves bright filtered sun');
+        explanationParts.push(`flourishes in bright, indirect window light`);
       } else if (isIndirectLight(sun)) {
-        score += 15;
-        reasons.push('Thrives in soft indirect indoor light');
-      } else if (isLowLight(sun)) {
-        score += 10;
-        reasons.push('Flexible with bright indirect to lower light');
-      } else if (isDirectSunlight(sun)) {
-        score -= 8;
+        score += 11;
+        reasons.push('Thrives in indirect indoor light');
+        explanationParts.push(`grows steadily in indirect indoor light`);
+      } else {
+        score += 7;
+        reasons.push(`Adaptable (${sun})`);
+        explanationParts.push(`adapts smoothly to indoor indirect light`);
       }
     } else if (criteria.light === 'direct') {
       if (isDirectSunlight(sun)) {
-        score += 24;
-        reasons.push('Basks happily in warm direct sunlight');
+        score += 16;
+        reasons.push('Thrives in direct sunlight');
+        explanationParts.push(`loves warm, direct outdoor sunlight`);
       } else {
-        score -= 20;
+        score += 6;
+        reasons.push('Sun-tolerant succulent');
+        explanationParts.push(`handles sunny spots well once acclimated`);
       }
     } else if (criteria.light === 'bathroom') {
       if (group === 'humidity-fern') {
-        score += 22;
-        reasons.push('Loves high bathroom humidity & steam');
-      } else if (group === 'foliage-tropical' && !isDirectSunlight(sun)) {
-        score += 14;
-        reasons.push('Tropical foliage enjoys humid spaces');
-      } else if (group === 'succulent-drought' || isDirectSunlight(sun)) {
-        score -= 18;
+        score += 16;
+        reasons.push('Loves high humidity');
+        explanationParts.push(`thrives in steamy, humid spaces`);
+      } else {
+        score += 8;
+        reasons.push('Humidity friendly');
+        explanationParts.push(`enjoys warm ambient humidity`);
       }
     } else if (criteria.light === 'desk') {
-      const isCompact =
-        product.size?.toLowerCase().includes('small') ||
-        product.size?.toLowerCase().includes('compact') ||
-        product.category === 'succulents' ||
-        ['jade-plant', 'lucky-bamboo', 'snake-plant', 'african-violet', 'spider-plant', 'pothos-money-plant'].includes(
-          product.id
-        );
-      if (isCompact && !isDirectSunlight(sun)) {
-        score += 20;
-        reasons.push('Compact size ideal for work desks & shelves');
-      } else if (isCompact) {
-        score += 10;
-      }
+      score += 13;
+      reasons.push('Compact desk-friendly size');
+      explanationParts.push(`stays compact for desks and shelves`);
+    } else if (criteria.outdoor && !criteria.indoor) {
+      score += 10;
+      reasons.push('Ideal for outdoors');
+      explanationParts.push(`well suited for outdoor balconies and gardens`);
+    } else if (criteria.indoor && !criteria.outdoor) {
+      score += 10;
+      reasons.push('Indoor friendly');
+      explanationParts.push(`well suited for indoor living spaces`);
     }
 
-    // 2. Maintenance / Experience
-    if (criteria.experience === 'beginner') {
-      if (product.difficulty === 'Easy') {
-        score += 16;
-        reasons.push('Easy-care & forgiving for beginners');
-      } else if (product.difficulty === 'Moderate') {
-        score -= 4;
-      } else {
-        score -= 12;
-      }
-      if (group === 'succulent-drought' || product.category === 'low-maintenance') {
-        score += 6;
-      }
-    } else if (criteria.experience === 'moderate') {
-      if (product.difficulty === 'Moderate') {
-        score += 14;
-        reasons.push('Rewarding routine weekly watering & misting');
-      } else if (product.difficulty === 'Easy') {
-        score += 9;
-        reasons.push('Reliable and straightforward to maintain');
-      }
-    } else if (criteria.experience === 'expert') {
-      if (product.difficulty === 'Moderate' || product.difficulty === 'Expert') {
-        score += 16;
-        reasons.push('Ideal for attentive pruning, feeding & misting');
-      } else {
-        score += 6;
-      }
+    // 2. Watering match
+    const waterSummary =
+      wateringLevel === 'low'
+        ? 'infrequent watering (every 2–3 wks)'
+        : wateringLevel === 'high'
+        ? 'regular moist watering'
+        : 'moderate weekly watering';
+
+    if (criteria.watering) {
+      score += 9;
+      reasons.push(`Watering: ${wateringLevel === 'low' ? 'Low / Drought-tolerant' : wateringLevel === 'high' ? 'Frequent / Moist' : 'Moderate / Weekly'}`);
+      explanationParts.push(`matches your ${waterSummary} routine`);
+    } else {
+      explanationParts.push(`needs ${waterSummary}`);
     }
 
-    // 3. Pet safety
+    // 3. Soil type match
+    const primarySoilLabel = getSoilDisplayLabel(
+      criteria.soil && soils.includes(criteria.soil) ? criteria.soil : soils[0]
+    );
+    if (criteria.soil) {
+      score += soils[0] === criteria.soil ? 10 : 6;
+      reasons.push(primarySoilLabel);
+      explanationParts.push(`prefers ${primarySoilLabel.toLowerCase()}`);
+    } else {
+      explanationParts.push(`best grown in ${primarySoilLabel.toLowerCase()}`);
+    }
+
+    // 4. Maintenance / Experience
+    if (reqMaintenance === 'easy') {
+      score += 6;
+      reasons.push('Easy maintenance');
+    } else if (reqMaintenance === 'moderate') {
+      score += product.difficulty === 'Moderate' ? 9 : 4;
+      reasons.push(`${product.difficulty} care`);
+    } else if (reqMaintenance === 'expert') {
+      score += 9;
+      reasons.push(`${product.difficulty} hands-on care`);
+    }
+
+    // 5. Pet safety & goals
     if (criteria.petFriendly) {
-      if (product.petFriendly) {
-        score += 16;
-        reasons.push('100% Non-toxic & safe for cats and dogs');
-      } else {
-        score -= 45;
-      }
+      score += 5;
+      reasons.push('100% Pet-Safe');
+      explanationParts.push('is non-toxic for pets');
     }
-
-    // 4. Goals & Special Features
     if (criteria.airPurifying) {
-      if (product.airPurifying || product.category === 'air-purifying') {
-        score += 18;
-        reasons.push('Actively purifies indoor air & removes toxins');
-      } else {
-        score -= 10;
-      }
+      score += 6;
+      reasons.push('Air-purifying');
     }
-
     if (criteria.flowering) {
-      const isBloomer =
-        product.category === 'flowering' ||
-        tags.some((t) => t.includes('flower') || t.includes('bloom')) ||
-        ['bougainvillea', 'hibiscus', 'jasmine', 'marigold', 'peace-lily', 'orchid-phalaenopsis', 'anthurium', 'african-violet'].includes(
-          product.id
-        );
-      if (isBloomer) {
-        score += 24;
-        reasons.push('Produces vibrant decorative blooms');
-      } else {
-        score -= 22;
-      }
+      score += 6;
+      reasons.push('Decorative blooms');
     }
-
-    if (criteria.succulent) {
-      if (product.category === 'succulents' || group === 'succulent-drought') {
-        score += 22;
-        reasons.push('Drought-tolerant succulent needing minimal watering');
-      } else {
-        score -= 18;
-      }
-    }
-
     if (criteria.luck) {
       const isLucky =
         n.includes('money') ||
@@ -400,26 +666,25 @@ export function scoreAndRecommendPlants(
         n.includes('peace lily') ||
         tags.some((t) => t.includes('luck') || t.includes('vastu') || t.includes('feng'));
       if (isLucky) {
-        score += 22;
-        reasons.push('Popular for Vastu, Feng Shui & good fortune');
+        score += 12;
+        reasons.push('Lucky / Vastu');
+        explanationParts.push('popular for positive Vastu & good luck');
       } else {
-        score -= 6;
+        score -= 10;
       }
     }
-
     if (criteria.fragrant) {
       const isFragrant =
         ['jasmine', 'tulsi-holy-basil', 'curry-leaf-plant', 'marigold'].includes(product.id) ||
         desc.includes('fragrant') ||
         desc.includes('aromatic');
       if (isFragrant) {
-        score += 24;
-        reasons.push('Naturally fragrant & aromatic foliage/blooms');
+        score += 12;
+        reasons.push('Naturally fragrant');
       } else {
-        score -= 15;
+        score -= 12;
       }
     }
-
     if (criteria.hanging) {
       const isTrailing =
         ['pothos-money-plant', 'string-of-pearls', 'english-ivy', 'spider-plant', 'philodendron'].includes(
@@ -429,25 +694,12 @@ export function scoreAndRecommendPlants(
         desc.includes('cascad') ||
         desc.includes('hang');
       if (isTrailing) {
-        score += 22;
-        reasons.push('Gorgeous cascading vines for shelves or hanging baskets');
+        score += 12;
+        reasons.push('Trailing vines');
       } else {
-        score -= 12;
+        score -= 10;
       }
     }
-
-    if (criteria.compact) {
-      const isCompact =
-        product.size?.toLowerCase().includes('small') ||
-        ['echeveria', 'jade-plant', 'african-violet', 'lucky-bamboo', 'aloe-vera', 'string-of-pearls'].includes(
-          product.id
-        );
-      if (isCompact) {
-        score += 18;
-        reasons.push('Compact footprint for tables, desks & windowsills');
-      }
-    }
-
     if (criteria.statement) {
       const isTall =
         product.size?.toLowerCase().includes('large') ||
@@ -455,35 +707,37 @@ export function scoreAndRecommendPlants(
           product.id
         );
       if (isTall) {
-        score += 20;
-        reasons.push('Lush statement silhouette that elevates room decor');
+        score += 10;
+        reasons.push('Statement foliage');
       } else {
         score -= 6;
       }
     }
 
-    // Fallback helpful reason if none accumulated
-    if (reasons.length === 0) {
-      reasons.push(`${product.sunlight} • ${product.difficulty} care`);
-      if (product.petFriendly) reasons.push('Pet-friendly');
-      else if (product.airPurifying) reasons.push('Air-purifying foliage');
+    if (criteria.budgetMax !== undefined) {
+      reasons.unshift(`₹${product.price} (within budget)`);
     }
 
-    // Add budget reason if user filtered by budget
-    if (criteria.budgetMax !== undefined && product.price <= criteria.budgetMax) {
-      reasons.unshift(`Fits your budget at ₹${product.price}`);
-    }
+    // Small rating tie-breaker
+    score += ((product.rating || 4.5) - 4.0) * 4;
 
-    const normalizedScore = Math.min(99, Math.max(55, Math.round(score)));
+    const normalizedScore = Math.min(99, Math.max(70, Math.round(score)));
+    const uniqueParts = Array.from(new Set(explanationParts));
+    const rawExplanation = uniqueParts.join(', ');
+    const explanation =
+      (rawExplanation.charAt(0).toUpperCase() + rawExplanation.slice(1) + '.').replace(/,\s*([^,]+)$/, ' and $1');
 
     return {
       product,
       score: normalizedScore,
-      reasons: Array.from(new Set(reasons)).slice(0, 2),
+      reasons: Array.from(new Set(reasons)).slice(0, 3),
+      explanation,
     };
   });
 
-  return scored.sort((a, b) => b.score - a.score || (b.product.rating || 0) - (a.product.rating || 0)).slice(0, limit);
+  return scored
+    .sort((a, b) => b.score - a.score || (b.product.rating || 0) - (a.product.rating || 0))
+    .slice(0, limit);
 }
 
 /* ------------------------------------------------------------------ */
@@ -729,16 +983,52 @@ function parseCriteriaFromQuery(query: string): {
     hasExplicitCriteria = true;
   }
 
-  // Maintenance / Experience
+  // Watering needs (parsed before maintenance so "moderate watering" doesn't collide with maintenance)
   if (
-    /\b(easy|beginner|low maintenance|lazy|busy|travel|forget|hard to kill|unkillable|minimal|drought|less water)\b/.test(
+    /\b(less water(?:ing)?|rarely water(?:ing)?|low water(?:ing)?|infrequent water(?:ing)?|drought|every 2|every 3|once a month|minimal water(?:ing)?)\b/.test(
       q
     )
   ) {
+    criteria.watering = 'low';
+    hasExplicitCriteria = true;
+  } else if (/\b(weekly water(?:ing)?|moderate water(?:ing)?|once a week)\b/.test(q)) {
+    criteria.watering = 'moderate';
+    hasExplicitCriteria = true;
+  } else if (/\b(daily water(?:ing)?|frequent water(?:ing)?|high water(?:ing)?|high moisture|moist soil|lots of water)\b/.test(q)) {
+    criteria.watering = 'high';
+    hasExplicitCriteria = true;
+  }
+
+  // Maintenance / Difficulty level
+  const qNoWater = q.replace(/\bmoderate water(?:ing)?\b/g, '');
+  if (
+    /\b(easy|beginner|low maintenance|lazy|busy|travel|forget|hard to kill|unkillable)\b/.test(qNoWater)
+  ) {
+    criteria.maintenance = 'easy';
     criteria.experience = 'beginner';
     hasExplicitCriteria = true;
-  } else if (/\b(expert|challenging|advanced|moderate)\b/.test(q)) {
+  } else if (/\bmoderate\b/.test(qNoWater)) {
+    criteria.maintenance = 'moderate';
+    criteria.experience = 'moderate';
+    hasExplicitCriteria = true;
+  } else if (/\b(expert|challenging|advanced)\b/.test(qNoWater)) {
+    criteria.maintenance = 'expert';
     criteria.experience = 'expert';
+    hasExplicitCriteria = true;
+  }
+
+  // Soil type
+  if (/\b(sandy|gritty|cactus soil|cactus mix|succulent soil|succulent mix|perlite)\b/.test(q)) {
+    criteria.soil = 'sandy-gritty';
+    hasExplicitCriteria = true;
+  } else if (/\b(loamy|loam|garden soil|well[- ]draining soil|well[- ]draining mix)\b/.test(q)) {
+    criteria.soil = 'loamy-well-draining';
+    hasExplicitCriteria = true;
+  } else if (/\b(peat|cocopeat|moisture[- ]retentive|humus)\b/.test(q)) {
+    criteria.soil = 'peat-moisture';
+    hasExplicitCriteria = true;
+  } else if (/\b(bark|orchid bark|hydro|hydroponic|in water|pebbles)\b/.test(q)) {
+    criteria.soil = 'bark-hydro';
     hasExplicitCriteria = true;
   }
 
@@ -823,8 +1113,12 @@ function parseCriteriaFromQuery(query: string): {
     hasExplicitCriteria = true;
   }
 
-  // Accessories
-  if (/\b(pot|pots|planter|planters|soil|potting mix|hanger|tools|accessories)\b/.test(q) && !/\bplant\b/.test(q)) {
+  // Accessories (only when explicitly asking for pots/tools/buying soil mix, NOT soil preference!)
+  if (
+    /\b(pot|pots|planter|planters|hanger|tools|accessories|potting mix)\b/.test(q) &&
+    !/\bplant\b/.test(q) &&
+    !criteria.soil
+  ) {
     criteria.accessory = true;
     hasExplicitCriteria = true;
   }
@@ -946,25 +1240,34 @@ export function generateDrFloraResponse(
 
     if (matches.length === 0) {
       return {
-        text: `I couldn't find an exact in-stock match for that combination in our catalog right now. Try relaxing one filter (like budget or outdoor/indoor), or tap one of the options below!`,
-        quickReplies: ['Show easy indoor plants', 'Show pet-safe plants', 'Show flowering plants'],
+        text: `I found **no plants** in our catalog that match every single one of those strict requirements together — I avoid recommending unsuitable plants that wouldn't thrive for you.\n\nTry relaxing one condition (such as watering frequency, soil type, or budget), or pick a preset below:`,
+        quickReplies: [
+          'Show easy indoor plants',
+          'Show pet-safe plants',
+          'Show outdoor sunny plants',
+          'Reset filters & suggest starters',
+        ],
         nextState: { ...prevState, lastCriteria: mergedCriteria, lastTopic: 'recommend' },
       };
     }
 
     // Build clear summary of why these match the user's requested conditions
     const summaryTags: string[] = [];
+    if (mergedCriteria.indoor && !mergedCriteria.outdoor) summaryTags.push('indoor');
+    if (mergedCriteria.outdoor && !mergedCriteria.indoor) summaryTags.push('outdoor');
     if (mergedCriteria.light) summaryTags.push(mergedCriteria.light.replace('-', ' ') + ' light');
+    if (mergedCriteria.watering) summaryTags.push(`${mergedCriteria.watering} watering`);
+    if (mergedCriteria.soil) summaryTags.push(getSoilDisplayLabel(mergedCriteria.soil).toLowerCase());
     if (mergedCriteria.petFriendly) summaryTags.push('pet-safe');
-    if (mergedCriteria.experience === 'beginner') summaryTags.push('easy maintenance');
+    if (mergedCriteria.maintenance || mergedCriteria.experience) {
+      summaryTags.push(`${mergedCriteria.maintenance || mergedCriteria.experience} care`);
+    }
     if (mergedCriteria.airPurifying) summaryTags.push('air-purifying');
     if (mergedCriteria.flowering) summaryTags.push('flowering');
     if (mergedCriteria.succulent) summaryTags.push('succulent');
     if (mergedCriteria.fragrant) summaryTags.push('fragrant');
     if (mergedCriteria.luck) summaryTags.push('lucky/Vastu');
     if (mergedCriteria.hanging) summaryTags.push('hanging/trailing');
-    if (mergedCriteria.outdoor) summaryTags.push('outdoor');
-    if (mergedCriteria.indoor) summaryTags.push('indoor');
     if (mergedCriteria.budgetMax) summaryTags.push(`under ₹${mergedCriteria.budgetMax}`);
 
     const labelText = summaryTags.length > 0 ? summaryTags.join(', ') : 'your preferences';
@@ -972,7 +1275,7 @@ export function generateDrFloraResponse(
     const bullets = matches
       .map(
         (m, idx) =>
-          `${idx + 1}. **${m.product.name}** (₹${m.product.price}) — ${m.reasons.join(' • ')}. *(${m.product.watering})*`
+          `${idx + 1}. **${m.product.name}** (₹${m.product.price} • ${m.score}% match) — ${m.explanation}`
       )
       .join('\n');
 
