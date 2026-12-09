@@ -17,6 +17,7 @@ import {
 import { useCart } from '../contexts/CartContext';
 import { useAuth } from '../contexts/AuthContext';
 import { useOrders } from '../contexts/OrderContext';
+import { useShipping } from '../contexts/ShippingContext';
 import { Address, Order } from '../types';
 import { formatPrice, generateId } from '../utils/format';
 import { saveToStorage, loadFromStorage, STORAGE_KEYS } from '../utils/storage';
@@ -56,6 +57,7 @@ const CheckoutPage: React.FC = () => {
   const { items, subtotal, shipping, tax, total, clearCart } = useCart();
   const { user, isAuthenticated } = useAuth();
   const { createOrder } = useOrders();
+  const { shippingConfig } = useShipping();
   const navigate = useNavigate();
 
   const [currentStep, setCurrentStep] = useState(1);
@@ -699,7 +701,9 @@ const CheckoutPage: React.FC = () => {
                       <Truck className="w-4 h-4 text-green-600" />
                       <span>
                         Estimated delivery:{' '}
-                        <span className="font-semibold text-gray-900">5-7 business days</span>
+                        <span className="font-semibold text-gray-900">
+                          {placedOrder?.estimatedDelivery || shippingConfig.estimatedDeliveryDays}
+                        </span>
                       </span>
                     </div>
                   </div>

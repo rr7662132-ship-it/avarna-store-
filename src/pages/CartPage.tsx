@@ -2,20 +2,21 @@ import React from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { Trash2, Minus, Plus, ShoppingBag, ArrowRight, Truck } from 'lucide-react';
 import { useCart } from '../contexts/CartContext';
+import { useShipping } from '../contexts/ShippingContext';
 import { formatPrice } from '../utils/format';
 import Layout from '../components/layout/Layout';
 import EmptyState from '../components/common/EmptyState';
 
-const FREE_SHIPPING_THRESHOLD = 999;
-const SHIPPING_COST = 99;
-const TAX_RATE = 0.05;
-
 const CartPage: React.FC = () => {
   const { items, updateQuantity, removeFromCart, subtotal, shipping, tax, total } = useCart();
+  const { shippingConfig } = useShipping();
   const navigate = useNavigate();
 
-  const freeShippingProgress = Math.min((subtotal / FREE_SHIPPING_THRESHOLD) * 100, 100);
-  const amountToFreeShipping = FREE_SHIPPING_THRESHOLD - subtotal;
+  const freeThreshold = shippingConfig.freeShippingThreshold;
+  const freeShippingEnabled = shippingConfig.freeShippingEnabled;
+  const freeShippingProgress =
+    freeThreshold > 0 ? Math.min((subtotal / freeThreshold) * 100, 100) : 100;
+  const amountToFreeShipping = Math.max(0, freeThreshold - subtotal);
 
   if (items.length === 0) {
     return (
@@ -156,7 +157,7 @@ const CartPage: React.FC = () => {
               <h2 className="text-lg font-bold text-gray-900 mb-5">Order Summary</h2>
 
               {/* Free Shipping Progress */}
-              {subtotal < FREE_SHIPPING_THRESHOLD && (
+              {freeShippingEnabled && subtotal < freeThreshold && (
                 <div className="mb-5 p-3 bg-amber-50 rounded-xl border border-amber-100">
                   <div className="flex items-center gap-2 mb-2">
                     <Truck className="w-4 h-4 text-amber-600" />
@@ -173,7 +174,7 @@ const CartPage: React.FC = () => {
                 </div>
               )}
 
-              {subtotal >= FREE_SHIPPING_THRESHOLD && (
+              {freeShippingEnabled && subtotal >= freeThreshold && (
                 <div className="mb-5 p-3 bg-green-50 rounded-xl border border-green-100">
                   <div className="flex items-center gap-2">
                     <Truck className="w-4 h-4 text-green-600" />

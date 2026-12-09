@@ -16,14 +16,14 @@ const quickLinks = [
   { label: 'Home', path: '/' },
   { label: 'Shop', path: '/shop' },
   { label: 'About Us', path: '/about' },
-  { label: 'Contact', path: '/contact' },
+  { label: 'Track Orders', path: '/orders' },
 ];
 
 const customerLinks = [
   { label: 'FAQ', path: '/faq' },
   { label: 'Shipping Info', path: '/shipping' },
   { label: 'Returns & Refunds', path: '/returns' },
-  { label: 'Plant Care Guide', path: '/care-guide' },
+  { label: 'Plant Care Clinic', path: '/#plant-care-assistant' },
 ];
 
 const socialLinks = [

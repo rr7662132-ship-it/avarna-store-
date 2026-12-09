@@ -80,3 +80,22 @@ CREATE POLICY "Public Update Access for Orders"
 -- 6. Enable Realtime Replication
 ALTER PUBLICATION supabase_realtime ADD TABLE public.products;
 ALTER PUBLICATION supabase_realtime ADD TABLE public.orders;
+
+-- 7. Create Store Settings Table (for Shipping Charges & Delivery Configuration)
+CREATE TABLE IF NOT EXISTS public.store_settings (
+  id TEXT PRIMARY KEY,
+  value JSONB NOT NULL,
+  updated_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+ALTER TABLE public.store_settings ENABLE ROW LEVEL SECURITY;
+
+CREATE POLICY "Public Read Access for Store Settings"
+  ON public.store_settings FOR SELECT
+  USING (true);
+
+CREATE POLICY "Allow All Modifications for Store Settings"
+  ON public.store_settings FOR ALL
+  USING (true);
+
+ALTER PUBLICATION supabase_realtime ADD TABLE public.store_settings;

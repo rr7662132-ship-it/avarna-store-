@@ -11,6 +11,7 @@ export const STORAGE_KEYS = {
   ADDRESSES: 'avarna_addresses',
   PRODUCTS: 'avarna_products',
   ADMIN_AUTH: 'avarna_admin_auth',
+  SHIPPING_CONFIG: 'avarna_shipping_config',
 } as const;
 
 /**

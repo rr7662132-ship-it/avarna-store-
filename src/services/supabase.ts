@@ -1,5 +1,12 @@
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
-import { Product, Order, OrderStatus } from '../types';
+import {
+  Product,
+  Order,
+  OrderStatus,
+  OrderTimelineStep,
+  ReturnRequest,
+  ShippingConfig,
+} from '../types';
 
 function isValidUrl(url: string): boolean {
   return Boolean(
@@ -246,8 +253,28 @@ export async function syncAllProductsToSupabase(products: Product[]): Promise<{ 
 /*  Orders Cloud Sync (public.orders)                                 */
 /* ------------------------------------------------------------------ */
 
+function serializeOrderTimeline(order: Order): any[] {
+  const steps = (order.timeline || []).filter((entry: any) => !entry?.__meta);
+  const meta: any[] = [];
+  if (order.returnRequest) {
+    meta.push({ __meta: 'return_request', data: order.returnRequest });
+  }
+  if (order.estimatedDelivery) {
+    meta.push({ __meta: 'estimated_delivery', data: order.estimatedDelivery });
+  }
+  return [...steps, ...meta];
+}
+
 function mapRowToOrder(row: any): Order {
   const shippingAddr = row.shipping_address || {};
+  const rawTimeline = Array.isArray(row.timeline) ? row.timeline : [];
+
+  const returnMeta = rawTimeline.find((entry: any) => entry?.__meta === 'return_request');
+  const deliveryMeta = rawTimeline.find((entry: any) => entry?.__meta === 'estimated_delivery');
+  const cleanTimeline = rawTimeline.filter(
+    (entry: any) => entry && !entry.__meta
+  ) as OrderTimelineStep[];
+
   return {
     id: row.id,
     userId: row.user_id || '',
@@ -264,8 +291,9 @@ function mapRowToOrder(row: any): Order {
     status: (row.order_status || 'confirmed') as OrderStatus,
     paymentMethod: row.payment_method || 'cod',
     paymentStatus: (row.payment_status || 'pending') as Order['paymentStatus'],
-    estimatedDelivery: row.estimated_delivery || undefined,
-    timeline: Array.isArray(row.timeline) ? row.timeline : undefined,
+    estimatedDelivery: deliveryMeta?.data || row.estimated_delivery || undefined,
+    timeline: cleanTimeline.length > 0 ? cleanTimeline : undefined,
+    returnRequest: returnMeta?.data as ReturnRequest | undefined,
     createdAt: row.created_at || new Date().toISOString(),
     updatedAt: row.updated_at || row.created_at || new Date().toISOString(),
   };
@@ -307,6 +335,11 @@ export async function upsertSupabaseOrder(order: Order): Promise<boolean> {
       ...(order.customerEmail ? { email: order.customerEmail } : {}),
     };
 
+    const isoDelivery =
+      order.estimatedDelivery && !isNaN(Date.parse(order.estimatedDelivery))
+        ? new Date(order.estimatedDelivery).toISOString()
+        : null;
+
     const row = {
       id: order.id,
       user_id: order.userId || '',
@@ -320,9 +353,9 @@ export async function upsertSupabaseOrder(order: Order): Promise<boolean> {
       payment_method: order.paymentMethod,
       payment_status: order.paymentStatus,
       order_status: order.status,
-      timeline: order.timeline || [],
+      timeline: serializeOrderTimeline(order),
       created_at: order.createdAt,
-      estimated_delivery: order.estimatedDelivery || null,
+      estimated_delivery: isoDelivery,
     };
 
     const { error } = await client.from('orders').upsert(row);
@@ -333,6 +366,33 @@ export async function upsertSupabaseOrder(order: Order): Promise<boolean> {
     return true;
   } catch (err) {
     console.error('Failed to upsert order to Supabase:', err);
+    return false;
+  }
+}
+
+/**
+ * Update order_status, timeline, return_request metadata, and payment_status in Supabase.
+ */
+export async function updateSupabaseOrder(order: Order): Promise<boolean> {
+  const client = getSupabaseClient();
+  if (!client) return false;
+  try {
+    const { error } = await client
+      .from('orders')
+      .update({
+        order_status: order.status,
+        payment_status: order.paymentStatus,
+        timeline: serializeOrderTimeline(order),
+      })
+      .eq('id', order.id);
+
+    if (error) {
+      console.error('Error updating order in Supabase:', error.message);
+      return false;
+    }
+    return true;
+  } catch (err) {
+    console.error('Failed to update order in Supabase:', err);
     return false;
   }
 }
@@ -360,6 +420,54 @@ export async function updateSupabaseOrderStatus(
     return true;
   } catch (err) {
     console.error('Failed to update order status in Supabase:', err);
+    return false;
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/*  Store Settings Cloud Sync (public.store_settings)                 */
+/* ------------------------------------------------------------------ */
+
+export async function getSupabaseShippingConfig(): Promise<{
+  config: ShippingConfig | null;
+  tableAvailable: boolean;
+}> {
+  const client = getSupabaseClient();
+  if (!client) return { config: null, tableAvailable: false };
+  try {
+    const { data, error } = await client
+      .from('store_settings')
+      .select('value')
+      .eq('id', 'shipping_config')
+      .maybeSingle();
+
+    if (error) {
+      return { config: null, tableAvailable: false };
+    }
+    return {
+      config: (data?.value as ShippingConfig) || null,
+      tableAvailable: true,
+    };
+  } catch {
+    return { config: null, tableAvailable: false };
+  }
+}
+
+export async function saveSupabaseShippingConfig(config: ShippingConfig): Promise<boolean> {
+  const client = getSupabaseClient();
+  if (!client) return false;
+  try {
+    const { error } = await client.from('store_settings').upsert({
+      id: 'shipping_config',
+      value: config,
+      updated_at: new Date().toISOString(),
+    });
+    if (error) {
+      console.warn('Could not save shipping config to Supabase:', error.message);
+      return false;
+    }
+    return true;
+  } catch {
     return false;
   }
 }

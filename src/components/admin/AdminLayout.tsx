@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Link, NavLink, Outlet, useNavigate } from 'react-router-dom';
 import { useAuth } from '../../contexts/AuthContext';
+import { useOrders } from '../../contexts/OrderContext';
 import CloudSyncModal from './CloudSyncModal';
 import {
   LayoutDashboard,
@@ -22,17 +23,23 @@ import {
   Eye,
   EyeOff,
   Cloud,
+  RotateCcw,
+  Truck,
 } from 'lucide-react';
 
 const sidebarLinks = [
   { to: '/admin', label: 'Dashboard', icon: LayoutDashboard, end: true },
   { to: '/admin/products', label: 'Products', icon: Package, end: false },
   { to: '/admin/orders', label: 'Orders', icon: ShoppingCart, end: false },
+  { to: '/admin/returns', label: 'Returns & Refunds', icon: RotateCcw, end: false },
+  { to: '/admin/shipping', label: 'Shipping & Delivery', icon: Truck, end: false },
   { to: '/admin/categories', label: 'Categories', icon: FolderTree, end: false },
 ];
 
 const AdminLayout: React.FC = () => {
   const { user, logout, isAuthenticated, isAdmin, changeAdminPassword } = useAuth();
+  const { orders } = useOrders();
+  const pendingReturnCount = orders.filter((o) => o.returnRequest?.status === 'pending').length;
   const navigate = useNavigate();
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [passwordModalOpen, setPasswordModalOpen] = useState(false);
@@ -150,7 +157,12 @@ const AdminLayout: React.FC = () => {
               }
             >
               <link.icon className="w-5 h-5 flex-shrink-0" />
-              {link.label}
+              <span className="flex-1">{link.label}</span>
+              {link.to === '/admin/returns' && pendingReturnCount > 0 && (
+                <span className="bg-amber-400 text-green-950 text-[10px] font-bold px-1.5 py-0.5 rounded-full">
+                  {pendingReturnCount}
+                </span>
+              )}
             </NavLink>
           ))}
         </nav>

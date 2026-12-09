@@ -424,6 +424,42 @@ const Header: React.FC = () => {
               About
             </Link>
 
+            <div className="my-2 border-t border-gray-100 pt-2 space-y-0.5">
+              <Link
+                to="/shipping"
+                onClick={() => setMobileMenuOpen(false)}
+                className={`block rounded-lg px-4 py-2.5 text-sm font-medium transition-colors ${
+                  isActive('/shipping')
+                    ? 'bg-forest-50 text-forest-700'
+                    : 'text-gray-600 hover:bg-gray-50'
+                }`}
+              >
+                Shipping Info
+              </Link>
+              <Link
+                to="/returns"
+                onClick={() => setMobileMenuOpen(false)}
+                className={`block rounded-lg px-4 py-2.5 text-sm font-medium transition-colors ${
+                  isActive('/returns')
+                    ? 'bg-forest-50 text-forest-700'
+                    : 'text-gray-600 hover:bg-gray-50'
+                }`}
+              >
+                Returns &amp; Refunds
+              </Link>
+              <Link
+                to="/faq"
+                onClick={() => setMobileMenuOpen(false)}
+                className={`block rounded-lg px-4 py-2.5 text-sm font-medium transition-colors ${
+                  isActive('/faq')
+                    ? 'bg-forest-50 text-forest-700'
+                    : 'text-gray-600 hover:bg-gray-50'
+                }`}
+              >
+                FAQ
+              </Link>
+            </div>
+
             <div className="my-3 border-t border-gray-100" />
 
             {user ? (

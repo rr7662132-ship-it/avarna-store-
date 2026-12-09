@@ -1,5 +1,5 @@
 import React, { useState, useMemo, useEffect } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useSearchParams, Link } from 'react-router-dom';
 import { useOrders } from '../../contexts/OrderContext';
 import { useProducts } from '../../contexts/ProductContext';
 import { Order, OrderStatus } from '../../types';
@@ -29,6 +29,10 @@ const orderStatuses: OrderStatus[] = [
   'out-for-delivery',
   'delivered',
   'cancelled',
+  'return-requested',
+  'return-approved',
+  'return-rejected',
+  'returned',
 ];
 
 const paymentStatuses: Array<Order['paymentStatus']> = [
@@ -300,6 +304,14 @@ const OrderManager: React.FC = () => {
                                 </option>
                               ))}
                             </select>
+                            {order.returnRequest && (
+                              <Link
+                                to="/admin/returns"
+                                className="mt-1.5 block text-[11px] font-semibold text-amber-700 hover:underline"
+                              >
+                                Return: {order.returnRequest.status} →
+                              </Link>
+                            )}
                           </td>
 
                           <td className="px-5 py-4 text-right">

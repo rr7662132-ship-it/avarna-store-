@@ -1,0 +1,170 @@
+import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
+import { ShippingConfig } from '../types';
+import { loadFromStorage, saveToStorage, STORAGE_KEYS } from '../utils/storage';
+import {
+  isSupabaseConfigured,
+  getSupabaseClient,
+  getSupabaseShippingConfig,
+  saveSupabaseShippingConfig,
+} from '../services/supabase';
+
+export const DEFAULT_SHIPPING_CONFIG: ShippingConfig = {
+  standardFee: 99,
+  freeShippingThreshold: 999,
+  freeShippingEnabled: true,
+  estimatedDeliveryDays: '4–6 business days',
+  expressAvailable: true,
+  expressFee: 199,
+  expressDeliveryDays: '1–2 business days',
+  serviceableLocations: [
+    'Mumbai & Navi Mumbai',
+    'Delhi NCR (Delhi, Gurugram, Noida)',
+    'Bengaluru',
+    'Hyderabad',
+    'Chennai',
+    'Pune',
+    'Kolkata',
+    'Ahmedabad & Surat',
+    'Jaipur, Chandigarh & Lucknow',
+    'Pan-India (20,000+ Pincodes)',
+  ],
+  policySummary:
+    'Live plants are shipped in custom-engineered ventilated eco-boxes with coco-husk moisture wraps on Mondays through Fridays to avoid weekend transit delays.',
+  updatedAt: new Date().toISOString(),
+};
+
+interface ShippingContextValue {
+  shippingConfig: ShippingConfig;
+  cloudSynced: boolean;
+  loading: boolean;
+  calculateShippingFee: (subtotal: number) => number;
+  updateShippingConfig: (updates: Partial<ShippingConfig>) => Promise<boolean>;
+  refreshShippingConfig: () => Promise<void>;
+}
+
+const ShippingContext = createContext<ShippingContextValue | undefined>(undefined);
+
+export const ShippingProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const [shippingConfig, setShippingConfig] = useState<ShippingConfig>(() => {
+    const stored = loadFromStorage<Partial<ShippingConfig> | null>(STORAGE_KEYS.SHIPPING_CONFIG, null);
+    return stored ? { ...DEFAULT_SHIPPING_CONFIG, ...stored } : DEFAULT_SHIPPING_CONFIG;
+  });
+  const [cloudSynced, setCloudSynced] = useState(false);
+  const [loading, setLoading] = useState(isSupabaseConfigured());
+
+  const refreshShippingConfig = useCallback(async () => {
+    if (!isSupabaseConfigured()) {
+      setLoading(false);
+      return;
+    }
+    try {
+      const { config, tableAvailable } = await getSupabaseShippingConfig();
+      setCloudSynced(tableAvailable);
+      if (config) {
+        const merged = { ...DEFAULT_SHIPPING_CONFIG, ...config };
+        setShippingConfig(merged);
+        saveToStorage(STORAGE_KEYS.SHIPPING_CONFIG, merged);
+      }
+    } catch (err) {
+      console.warn('Error refreshing shipping config:', err);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    refreshShippingConfig();
+
+    const handleStorage = (e: StorageEvent) => {
+      if (e.key === STORAGE_KEYS.SHIPPING_CONFIG && e.newValue) {
+        try {
+          const parsed = JSON.parse(e.newValue) as Partial<ShippingConfig>;
+          setShippingConfig({ ...DEFAULT_SHIPPING_CONFIG, ...parsed });
+        } catch {
+          // ignore
+        }
+      }
+    };
+    window.addEventListener('storage', handleStorage);
+
+    const client = getSupabaseClient();
+    if (isSupabaseConfigured() && client) {
+      const channel = client
+        .channel('public:store_settings')
+        .on(
+          'postgres_changes',
+          { event: '*', schema: 'public', table: 'store_settings' },
+          () => {
+            refreshShippingConfig();
+          }
+        )
+        .subscribe();
+
+      return () => {
+        window.removeEventListener('storage', handleStorage);
+        client.removeChannel(channel);
+      };
+    }
+
+    return () => {
+      window.removeEventListener('storage', handleStorage);
+    };
+  }, [refreshShippingConfig]);
+
+  const calculateShippingFee = useCallback(
+    (subtotal: number): number => {
+      if (subtotal <= 0) return 0;
+      if (
+        shippingConfig.freeShippingEnabled &&
+        subtotal >= shippingConfig.freeShippingThreshold
+      ) {
+        return 0;
+      }
+      return Math.max(0, shippingConfig.standardFee);
+    },
+    [shippingConfig]
+  );
+
+  const updateShippingConfig = useCallback(
+    async (updates: Partial<ShippingConfig>): Promise<boolean> => {
+      const next: ShippingConfig = {
+        ...shippingConfig,
+        ...updates,
+        updatedAt: new Date().toISOString(),
+      };
+      setShippingConfig(next);
+      saveToStorage(STORAGE_KEYS.SHIPPING_CONFIG, next);
+
+      if (isSupabaseConfigured()) {
+        const savedCloud = await saveSupabaseShippingConfig(next);
+        setCloudSynced(savedCloud);
+        return savedCloud;
+      }
+      return false;
+    },
+    [shippingConfig]
+  );
+
+  return (
+    <ShippingContext.Provider
+      value={{
+        shippingConfig,
+        cloudSynced,
+        loading,
+        calculateShippingFee,
+        updateShippingConfig,
+        refreshShippingConfig,
+      }}
+    >
+      {children}
+    </ShippingContext.Provider>
+  );
+};
+
+export function useShipping(): ShippingContextValue {
+  const ctx = useContext(ShippingContext);
+  if (!ctx) {
+    throw new Error('useShipping must be used within a ShippingProvider');
+  }
+  return ctx;
+}

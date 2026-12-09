@@ -1,6 +1,7 @@
 import React, { createContext, useContext, useState, useEffect, useCallback, useMemo } from 'react';
 import { Product, CartItem } from '../types';
 import { saveToStorage, loadFromStorage, STORAGE_KEYS } from '../utils/storage';
+import { useShipping } from './ShippingContext';
 
 /* ------------------------------------------------------------------ */
 /*  Types                                                              */
@@ -28,8 +29,6 @@ interface CartContextValue extends CartState {
 /*  Constants                                                          */
 /* ------------------------------------------------------------------ */
 
-const FREE_SHIPPING_THRESHOLD = 999;
-const SHIPPING_COST = 99;
 const TAX_RATE = 0.05; // 5%
 
 /* ------------------------------------------------------------------ */
@@ -39,6 +38,7 @@ const TAX_RATE = 0.05; // 5%
 const CartContext = createContext<CartContextValue | undefined>(undefined);
 
 export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const { calculateShippingFee } = useShipping();
   const [items, setItems] = useState<CartItem[]>(() =>
     loadFromStorage<CartItem[]>(STORAGE_KEYS.CART, []),
   );
@@ -48,14 +48,14 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
     saveToStorage(STORAGE_KEYS.CART, items);
   }, [items]);
 
-  // Derived totals – recalculated whenever items change
+  // Derived totals – recalculated whenever items or shipping config change
   const { itemCount, subtotal, shipping, tax, total } = useMemo(() => {
     const count = items.reduce((sum, item) => sum + item.quantity, 0);
     const sub = items.reduce(
       (sum, item) => sum + (item.price ?? item.product?.price ?? 0) * item.quantity,
       0
     );
-    const ship = sub >= FREE_SHIPPING_THRESHOLD || sub === 0 ? 0 : SHIPPING_COST;
+    const ship = calculateShippingFee(sub);
     const t = Math.round(sub * TAX_RATE);
     return {
       itemCount: count,
@@ -64,7 +64,7 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
       tax: t,
       total: sub + ship + t,
     };
-  }, [items]);
+  }, [items, calculateShippingFee]);
 
   /* ---- Actions ---- */
 

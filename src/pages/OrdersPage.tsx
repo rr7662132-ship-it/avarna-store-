@@ -273,6 +273,41 @@ const OrdersPage: React.FC = () => {
                         </div>
                       )}
 
+                      {/* Return Request Status or Action */}
+                      {order.returnRequest ? (
+                        <div className="rounded-xl bg-amber-50 border border-amber-200 p-3.5 text-xs space-y-1">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-semibold text-amber-900">
+                              Return &amp; Refund Status:{' '}
+                              <span className="uppercase">{order.returnRequest.status}</span>
+                            </span>
+                            <Link
+                              to="/returns"
+                              className="text-forest-700 font-semibold hover:underline"
+                            >
+                              Track in Returns →
+                            </Link>
+                          </div>
+                          <p className="text-amber-800">Reason: {order.returnRequest.reason}</p>
+                          {order.returnRequest.adminNote && (
+                            <p className="text-forest-900 font-medium">
+                              Admin Note: {order.returnRequest.adminNote}
+                            </p>
+                          )}
+                        </div>
+                      ) : (
+                        order.status !== 'cancelled' && (
+                          <div>
+                            <Link
+                              to={`/returns?orderId=${order.id}`}
+                              className="inline-flex items-center gap-1.5 text-xs font-semibold text-amber-800 bg-amber-50 hover:bg-amber-100 border border-amber-200 px-3 py-1.5 rounded-lg transition-colors"
+                            >
+                              Request Return / Refund
+                            </Link>
+                          </div>
+                        )
+                      )}
+
                       {/* View Details Link */}
                       <div className="pt-2 border-t border-gray-100">
                         <Link

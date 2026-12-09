@@ -311,12 +311,66 @@ const OrderDetailPage: React.FC = () => {
           </div>
         </div>
 
+        {/* Return & Refund Status / Request */}
+        {order.returnRequest ? (
+          <div className="mt-6 bg-amber-50 border border-amber-200 rounded-2xl p-6 space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-base font-bold text-amber-900">
+                Return &amp; Refund Request (#{order.returnRequest.id.slice(-8).toUpperCase()})
+              </h2>
+              <span className="px-3 py-1 rounded-full bg-white text-amber-900 text-xs font-bold uppercase border border-amber-200">
+                {order.returnRequest.status}
+              </span>
+            </div>
+            <p className="text-sm text-amber-800">
+              <strong>Reason:</strong> {order.returnRequest.reason}
+            </p>
+            {order.returnRequest.comments && (
+              <p className="text-xs text-amber-700">{order.returnRequest.comments}</p>
+            )}
+            {order.returnRequest.adminNote && (
+              <p className="text-xs font-semibold text-forest-900 bg-white/80 rounded-lg p-2.5 border border-amber-200">
+                Admin Response: {order.returnRequest.adminNote}
+              </p>
+            )}
+            <Link
+              to="/returns"
+              className="inline-block text-xs font-semibold text-forest-800 hover:underline pt-1"
+            >
+              View in Returns &amp; Refunds Center →
+            </Link>
+          </div>
+        ) : (
+          order.status !== 'cancelled' && (
+            <div className="mt-6 bg-white rounded-2xl shadow-sm border border-gray-100 p-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+              <div>
+                <h2 className="text-base font-bold text-gray-900">
+                  Issue with your plants or order?
+                </h2>
+                <p className="text-xs sm:text-sm text-gray-500 mt-0.5">
+                  Request a return or refund directly and track admin approval status.
+                </p>
+              </div>
+              <Link
+                to={`/returns?orderId=${order.id}`}
+                className="inline-flex items-center justify-center px-5 py-2.5 bg-amber-600 hover:bg-amber-700 text-white rounded-xl text-xs font-semibold transition-colors whitespace-nowrap"
+              >
+                Request Return / Refund
+              </Link>
+            </div>
+          )
+        )}
+
         {/* Need Help */}
         <div className="mt-6 bg-gradient-to-r from-green-50 to-emerald-50 rounded-2xl border border-green-100 p-6 text-center">
           <p className="text-sm text-gray-600">
-            Need help with this order?{' '}
-            <Link to="/contact" className="text-green-700 font-semibold hover:underline">
-              Contact Support
+            Have questions about shipping or policies?{' '}
+            <Link to="/faq" className="text-green-700 font-semibold hover:underline">
+              Visit FAQ
+            </Link>{' '}
+            or{' '}
+            <Link to="/shipping" className="text-green-700 font-semibold hover:underline">
+              Shipping Info
             </Link>
           </p>
         </div>

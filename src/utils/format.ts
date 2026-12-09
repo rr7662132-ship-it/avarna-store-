@@ -55,12 +55,24 @@ export function getStatusColor(status: OrderStatus): string {
       return 'bg-yellow-100 text-yellow-800';
     case 'confirmed':
       return 'bg-blue-100 text-blue-800';
+    case 'processing':
+      return 'bg-purple-100 text-purple-800';
     case 'shipped':
       return 'bg-indigo-100 text-indigo-800';
+    case 'out-for-delivery':
+      return 'bg-cyan-100 text-cyan-800';
     case 'delivered':
       return 'bg-green-100 text-green-800';
     case 'cancelled':
       return 'bg-red-100 text-red-800';
+    case 'return-requested':
+      return 'bg-amber-100 text-amber-800';
+    case 'return-approved':
+      return 'bg-teal-100 text-teal-800';
+    case 'return-rejected':
+      return 'bg-rose-100 text-rose-800';
+    case 'returned':
+      return 'bg-slate-100 text-slate-800';
     default:
       return 'bg-gray-100 text-gray-800';
   }
@@ -75,12 +87,24 @@ export function getStatusLabel(status: OrderStatus): string {
       return 'Pending';
     case 'confirmed':
       return 'Confirmed';
+    case 'processing':
+      return 'Processing';
     case 'shipped':
       return 'Shipped';
+    case 'out-for-delivery':
+      return 'Out for Delivery';
     case 'delivered':
       return 'Delivered';
     case 'cancelled':
       return 'Cancelled';
+    case 'return-requested':
+      return 'Return Requested';
+    case 'return-approved':
+      return 'Return Approved';
+    case 'return-rejected':
+      return 'Return Rejected';
+    case 'returned':
+      return 'Returned & Refunded';
     default:
       return 'Unknown';
   }

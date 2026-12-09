@@ -94,6 +94,39 @@ export interface OrderTimelineStep {
   completed: boolean;
 }
 
+export type ReturnRequestStatus = 'pending' | 'approved' | 'rejected' | 'refunded';
+
+export interface ReturnRequest {
+  id: string;
+  orderId: string;
+  userId: string;
+  customerName: string;
+  customerPhone: string;
+  customerEmail?: string;
+  requestType: 'return-refund' | 'refund-only';
+  reason: string;
+  comments?: string;
+  refundAmount: number;
+  items: OrderItem[];
+  status: ReturnRequestStatus;
+  adminNote?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ShippingConfig {
+  standardFee: number;
+  freeShippingThreshold: number;
+  freeShippingEnabled: boolean;
+  estimatedDeliveryDays: string;
+  expressAvailable: boolean;
+  expressFee: number;
+  expressDeliveryDays: string;
+  serviceableLocations: string[];
+  policySummary: string;
+  updatedAt: string;
+}
+
 export interface Order {
   id: string;
   userId: string;
@@ -112,11 +145,12 @@ export interface Order {
   paymentStatus: 'pending' | 'completed' | 'failed' | 'refunded' | 'paid';
   estimatedDelivery?: string;
   timeline?: OrderTimelineStep[];
+  returnRequest?: ReturnRequest;
   createdAt: string;
   updatedAt: string;
 }
 
-export type OrderStatus = 
+export type OrderStatus =
   | 'pending'
   | 'confirmed'
   | 'processing'
@@ -124,6 +158,9 @@ export type OrderStatus =
   | 'out-for-delivery'
   | 'delivered'
   | 'cancelled'
+  | 'return-requested'
+  | 'return-approved'
+  | 'return-rejected'
   | 'returned';
 
 export interface OrderItem {

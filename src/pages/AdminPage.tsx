@@ -9,6 +9,8 @@ import ProductManager from '../components/admin/ProductManager';
 import ProductForm from '../components/admin/ProductForm';
 import OrderManager from '../components/admin/OrderManager';
 import CategoryManager from '../components/admin/CategoryManager';
+import ReturnsManager from '../components/admin/ReturnsManager';
+import ShippingManager from '../components/admin/ShippingManager';
 import { Lock, Mail, KeyRound, Eye, EyeOff, AlertCircle, ShieldCheck, ArrowRight } from 'lucide-react';
 
 // Dedicated Admin Login Portal for /admin
@@ -198,6 +200,8 @@ const AdminPage: React.FC = () => {
         <Route path="products/new" element={<AddProductPage />} />
         <Route path="products/edit/:id" element={<EditProductPage />} />
         <Route path="orders" element={<OrderManager />} />
+        <Route path="returns" element={<ReturnsManager />} />
+        <Route path="shipping" element={<ShippingManager />} />
         <Route path="categories" element={<CategoryManager />} />
         <Route path="*" element={<Navigate to="/admin" replace />} />
       </Route>
