@@ -17,6 +17,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { useOrders } from '../contexts/OrderContext';
 import { Order } from '../types';
 import { formatPrice, formatDate, getStatusColor, getStatusLabel } from '../utils/format';
+import { getDeliveryMethodLabel } from '../utils/shipping';
 import Layout from '../components/layout/Layout';
 import EmptyState from '../components/common/EmptyState';
 
@@ -213,14 +214,21 @@ const OrdersPage: React.FC = () => {
                         </div>
                       )}
 
-                      {/* Payment Method */}
+                      {/* Payment & Delivery Method */}
                       <div>
                         <h4 className="text-sm font-semibold text-gray-900 mb-2 flex items-center gap-2">
                           <CreditCard className="w-4 h-4 text-green-600" />
-                          Payment Method
+                          Payment &amp; Delivery
                         </h4>
                         <p className="text-sm text-gray-600">
                           {getPaymentMethodLabel(order.paymentMethod)}
+                        </p>
+                        <p className="text-xs text-gray-600 mt-1 flex items-center gap-1.5">
+                          <Truck className="w-3.5 h-3.5 text-green-600" />
+                          <span>{getDeliveryMethodLabel(order.shippingMethod)}</span>
+                          {order.estimatedDelivery && (
+                            <span className="text-gray-400">• Est. {order.estimatedDelivery}</span>
+                          )}
                         </p>
                       </div>
 

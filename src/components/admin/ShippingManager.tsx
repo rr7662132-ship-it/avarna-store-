@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { useShipping } from '../../contexts/ShippingContext';
 import { isSupabaseConfigured } from '../../services/supabase';
+import { isValidPincode } from '../../utils/shipping';
 
 const STORE_SETTINGS_SQL = `CREATE TABLE IF NOT EXISTS public.store_settings (
   id TEXT PRIMARY KEY,
@@ -45,6 +46,15 @@ const ShippingManager: React.FC = () => {
   );
   const [locations, setLocations] = useState<string[]>(shippingConfig.serviceableLocations);
   const [newLocation, setNewLocation] = useState('');
+  const [supportedPincodes, setSupportedPincodes] = useState<string[]>(
+    shippingConfig.supportedPincodes || []
+  );
+  const [newPincodeInput, setNewPincodeInput] = useState('');
+  const [pincodeError, setPincodeError] = useState('');
+  const [expressPincodes, setExpressPincodes] = useState<string[]>(
+    shippingConfig.expressPincodes || []
+  );
+  const [newExpressPincodeInput, setNewExpressPincodeInput] = useState('');
   const [policySummary, setPolicySummary] = useState<string>(shippingConfig.policySummary);
 
   const [saving, setSaving] = useState(false);
@@ -63,6 +73,8 @@ const ShippingManager: React.FC = () => {
     setExpressFee(shippingConfig.expressFee);
     setExpressDeliveryDays(shippingConfig.expressDeliveryDays);
     setLocations(shippingConfig.serviceableLocations);
+    setSupportedPincodes(shippingConfig.supportedPincodes || []);
+    setExpressPincodes(shippingConfig.expressPincodes || []);
     setPolicySummary(shippingConfig.policySummary);
   }, [shippingConfig]);
 
@@ -79,6 +91,49 @@ const ShippingManager: React.FC = () => {
     setLocations((prev) => prev.filter((_, i) => i !== idx));
   };
 
+  const handleAddPincodes = () => {
+    const tokens = newPincodeInput
+      .split(/[\s,;]+/)
+      .map((t) => t.trim())
+      .filter(Boolean);
+    if (tokens.length === 0) return;
+
+    const validTokens = tokens.filter(isValidPincode);
+    const invalidTokens = tokens.filter((t) => !isValidPincode(t));
+
+    if (invalidTokens.length > 0) {
+      setPincodeError(`Invalid 6-digit PIN code(s): ${invalidTokens.join(', ')}`);
+    } else {
+      setPincodeError('');
+    }
+
+    if (validTokens.length > 0) {
+      setSupportedPincodes((prev) => Array.from(new Set([...prev, ...validTokens])));
+      setNewPincodeInput('');
+    }
+  };
+
+  const handleRemovePincode = (pin: string) => {
+    setSupportedPincodes((prev) => prev.filter((p) => p !== pin));
+    setExpressPincodes((prev) => prev.filter((p) => p !== pin));
+  };
+
+  const handleAddExpressPincodes = () => {
+    const tokens = newExpressPincodeInput
+      .split(/[\s,;]+/)
+      .map((t) => t.trim())
+      .filter(isValidPincode);
+    if (tokens.length === 0) return;
+    // Automatically ensure express pincodes are also in supportedPincodes
+    setSupportedPincodes((prev) => Array.from(new Set([...prev, ...tokens])));
+    setExpressPincodes((prev) => Array.from(new Set([...prev, ...tokens])));
+    setNewExpressPincodeInput('');
+  };
+
+  const handleRemoveExpressPincode = (pin: string) => {
+    setExpressPincodes((prev) => prev.filter((p) => p !== pin));
+  };
+
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     setSaving(true);
@@ -93,6 +148,8 @@ const ShippingManager: React.FC = () => {
         expressFee: Math.max(0, Number(expressFee) || 0),
         expressDeliveryDays: expressDeliveryDays.trim() || '1–2 business days',
         serviceableLocations: locations,
+        supportedPincodes,
+        expressPincodes,
         policySummary: policySummary.trim(),
       });
 
@@ -227,32 +284,165 @@ const ShippingManager: React.FC = () => {
           </label>
 
           {expressAvailable && (
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div>
-                <label className="block text-xs font-semibold text-gray-600 mb-1">
-                  Express Delivery Fee (₹)
-                </label>
-                <input
-                  type="number"
-                  min={0}
-                  value={expressFee}
-                  onChange={(e) => setExpressFee(Number(e.target.value))}
-                  className="w-full px-3.5 py-2 bg-gray-50 border border-gray-200 rounded-xl text-sm outline-none"
-                />
+            <div className="space-y-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-xs font-semibold text-gray-600 mb-1">
+                    Express Delivery Fee (₹)
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={expressFee}
+                    onChange={(e) => setExpressFee(Number(e.target.value))}
+                    className="w-full px-3.5 py-2 bg-gray-50 border border-gray-200 rounded-xl text-sm outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-gray-600 mb-1">
+                    Express Delivery Timeframe
+                  </label>
+                  <input
+                    type="text"
+                    value={expressDeliveryDays}
+                    onChange={(e) => setExpressDeliveryDays(e.target.value)}
+                    className="w-full px-3.5 py-2 bg-gray-50 border border-gray-200 rounded-xl text-sm outline-none"
+                  />
+                </div>
               </div>
-              <div>
-                <label className="block text-xs font-semibold text-gray-600 mb-1">
-                  Express Delivery Timeframe
-                </label>
-                <input
-                  type="text"
-                  value={expressDeliveryDays}
-                  onChange={(e) => setExpressDeliveryDays(e.target.value)}
-                  className="w-full px-3.5 py-2 bg-gray-50 border border-gray-200 rounded-xl text-sm outline-none"
-                />
+
+              {/* Optional Express-specific PIN codes */}
+              <div className="p-3.5 rounded-xl bg-gray-50 border border-gray-200 space-y-2">
+                <p className="text-xs font-semibold text-gray-700">
+                  Express-Eligible PIN Codes{' '}
+                  <span className="font-normal text-gray-500">
+                    (leave empty to allow Express for all supported PIN codes)
+                  </span>
+                </p>
+                {expressPincodes.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5">
+                    {expressPincodes.map((pin) => (
+                      <span
+                        key={pin}
+                        className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-amber-50 text-amber-900 border border-amber-200 font-mono text-xs"
+                      >
+                        {pin}
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveExpressPincode(pin)}
+                          className="text-amber-700 hover:text-red-600"
+                        >
+                          <X className="w-3 h-3" />
+                        </button>
+                      </span>
+                    ))}
+                  </div>
+                )}
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    value={newExpressPincodeInput}
+                    onChange={(e) => setNewExpressPincodeInput(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        handleAddExpressPincodes();
+                      }
+                    }}
+                    placeholder="Optional: restrict Express to specific 6-digit PINs (comma separated)"
+                    className="flex-1 px-3 py-1.5 bg-white border border-gray-300 rounded-lg text-xs outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleAddExpressPincodes}
+                    className="px-3 py-1.5 bg-white border border-gray-300 hover:bg-gray-100 rounded-lg text-xs font-semibold text-gray-700"
+                  >
+                    Add Express PIN
+                  </button>
+                </div>
               </div>
             </div>
           )}
+        </div>
+
+        {/* Supported 6-Digit PIN Codes */}
+        <div className="pt-4 border-t border-gray-100 space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <label className="block text-sm font-semibold text-gray-900">
+                Supported 6-Digit PIN Codes ({supportedPincodes.length})
+              </label>
+              <p className="text-xs text-gray-500 mt-0.5">
+                Customers outside these PIN codes are blocked from placing orders at Checkout.
+              </p>
+            </div>
+            {supportedPincodes.length > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSupportedPincodes([]);
+                  setExpressPincodes([]);
+                }}
+                className="text-xs text-rose-600 hover:text-rose-800 font-semibold"
+              >
+                Clear All
+              </button>
+            )}
+          </div>
+
+          <div className="flex flex-wrap gap-1.5 max-h-40 overflow-y-auto p-2 bg-gray-50 rounded-xl border border-gray-200">
+            {supportedPincodes.length === 0 ? (
+              <span className="text-xs text-rose-600 p-1">
+                No supported PIN codes configured — all checkout orders will be blocked until you add at least one PIN code.
+              </span>
+            ) : (
+              supportedPincodes.map((pin) => (
+                <span
+                  key={pin}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white text-gray-800 font-mono text-xs font-semibold border border-gray-300"
+                >
+                  {pin}
+                  <button
+                    type="button"
+                    onClick={() => handleRemovePincode(pin)}
+                    className="text-gray-400 hover:text-red-600"
+                    aria-label={`Remove PIN ${pin}`}
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </span>
+              ))
+            )}
+          </div>
+
+          <div className="flex flex-col sm:flex-row gap-2">
+            <input
+              type="text"
+              value={newPincodeInput}
+              onChange={(e) => {
+                setNewPincodeInput(e.target.value);
+                if (pincodeError) setPincodeError('');
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  handleAddPincodes();
+                }
+              }}
+              placeholder="Add 6-digit PIN codes (single or comma-separated, e.g. 560001, 400002)"
+              className="flex-1 px-3.5 py-2 bg-gray-50 border border-gray-200 rounded-xl text-sm outline-none focus:bg-white focus:ring-2 focus:ring-green-600"
+            />
+            <button
+              type="button"
+              onClick={handleAddPincodes}
+              className="inline-flex items-center justify-center gap-1 px-4 py-2 bg-green-700 hover:bg-green-800 text-white rounded-xl text-xs font-semibold transition-colors"
+            >
+              <Plus className="w-4 h-4" />
+              Add PIN Code(s)
+            </button>
+          </div>
+
+          {pincodeError && <p className="text-xs text-rose-600 font-medium">{pincodeError}</p>}
         </div>
 
         {/* Delivery Locations */}

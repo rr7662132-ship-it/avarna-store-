@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { useOrders } from '../contexts/OrderContext';
 import { formatPrice, formatDate, getStatusColor, getStatusLabel } from '../utils/format';
+import { getDeliveryMethodLabel } from '../utils/shipping';
 import Layout from '../components/layout/Layout';
 import EmptyState from '../components/common/EmptyState';
 
@@ -267,15 +268,25 @@ const OrderDetailPage: React.FC = () => {
               </div>
             )}
 
-            {/* Payment Method */}
-            <div className="bg-white rounded-2xl shadow-sm border border-gray-100 p-6">
-              <h2 className="text-lg font-bold text-gray-900 mb-3 flex items-center gap-2">
+            {/* Payment & Delivery Method */}
+            <div className="bg-white rounded-2xl shadow-sm border border-gray-100 p-6 space-y-3">
+              <h2 className="text-lg font-bold text-gray-900 flex items-center gap-2">
                 <CreditCard className="w-5 h-5 text-green-600" />
-                Payment Method
+                Payment &amp; Delivery
               </h2>
-              <p className="text-sm text-gray-700 font-medium">
-                {getPaymentMethodLabel(order.paymentMethod)}
-              </p>
+              <div className="text-sm text-gray-700 space-y-1.5">
+                <p>
+                  <span className="text-gray-500">Payment:</span>{' '}
+                  <span className="font-medium">{getPaymentMethodLabel(order.paymentMethod)}</span>
+                </p>
+                <p className="flex items-center gap-1.5">
+                  <Truck className="w-4 h-4 text-green-600" />
+                  <span className="text-gray-500">Delivery:</span>{' '}
+                  <span className="font-medium">
+                    {getDeliveryMethodLabel(order.shippingMethod)}
+                  </span>
+                </p>
+              </div>
             </div>
           </div>
         </div>

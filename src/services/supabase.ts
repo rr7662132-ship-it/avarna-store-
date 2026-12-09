@@ -6,6 +6,7 @@ import {
   OrderTimelineStep,
   ReturnRequest,
   ShippingConfig,
+  DeliveryMethod,
 } from '../types';
 
 function isValidUrl(url: string): boolean {
@@ -262,6 +263,9 @@ function serializeOrderTimeline(order: Order): any[] {
   if (order.estimatedDelivery) {
     meta.push({ __meta: 'estimated_delivery', data: order.estimatedDelivery });
   }
+  if (order.shippingMethod) {
+    meta.push({ __meta: 'shipping_method', data: order.shippingMethod });
+  }
   return [...steps, ...meta];
 }
 
@@ -271,6 +275,7 @@ function mapRowToOrder(row: any): Order {
 
   const returnMeta = rawTimeline.find((entry: any) => entry?.__meta === 'return_request');
   const deliveryMeta = rawTimeline.find((entry: any) => entry?.__meta === 'estimated_delivery');
+  const methodMeta = rawTimeline.find((entry: any) => entry?.__meta === 'shipping_method');
   const cleanTimeline = rawTimeline.filter(
     (entry: any) => entry && !entry.__meta
   ) as OrderTimelineStep[];
@@ -285,6 +290,7 @@ function mapRowToOrder(row: any): Order {
     subtotal: Number(row.subtotal ?? row.total ?? 0),
     shipping: Number(row.shipping_cost ?? 0),
     shippingCost: Number(row.shipping_cost ?? 0),
+    shippingMethod: (methodMeta?.data || shippingAddr.shippingMethod || 'standard') as DeliveryMethod,
     discount: row.discount !== null && row.discount !== undefined ? Number(row.discount) : undefined,
     tax: Number(row.tax ?? 0),
     total: Number(row.total ?? 0),

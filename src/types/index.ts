@@ -114,6 +114,8 @@ export interface ReturnRequest {
   updatedAt: string;
 }
 
+export type DeliveryMethod = 'standard' | 'express';
+
 export interface ShippingConfig {
   standardFee: number;
   freeShippingThreshold: number;
@@ -123,6 +125,8 @@ export interface ShippingConfig {
   expressFee: number;
   expressDeliveryDays: string;
   serviceableLocations: string[];
+  supportedPincodes: string[];
+  expressPincodes?: string[];
   policySummary: string;
   updatedAt: string;
 }
@@ -137,6 +141,7 @@ export interface Order {
   subtotal: number;
   shipping: number;
   shippingCost?: number;
+  shippingMethod?: DeliveryMethod;
   discount?: number;
   tax: number;
   total: number;

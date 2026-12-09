@@ -7,9 +7,11 @@ import {
   OrderItem,
   ReturnRequest,
   ReturnRequestStatus,
+  DeliveryMethod,
 } from '../types';
 import { saveToStorage, loadFromStorage, STORAGE_KEYS } from '../utils/storage';
 import { generateId } from '../utils/format';
+import { formatEstimatedDeliveryWindow } from '../utils/shipping';
 import { useShipping } from './ShippingContext';
 import {
   isSupabaseConfigured,
@@ -38,7 +40,8 @@ interface OrderContextValue {
     items: CartItem[],
     address: Address,
     paymentMethod: string,
-    customerEmail?: string
+    customerEmail?: string,
+    shippingMethod?: DeliveryMethod
   ) => Promise<Order>;
   getOrdersByUser: (userId: string) => Order[];
   getAllOrders: () => Order[];
@@ -66,7 +69,12 @@ function sortOrdersNewest(list: Order[]): Order[] {
 }
 
 export const OrderProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const { calculateShippingFee, shippingConfig } = useShipping();
+  const {
+    calculateShippingFee,
+    shippingConfig,
+    isPincodeSupported,
+    isExpressSupportedForPincode,
+  } = useShipping();
   const [orders, setOrders] = useState<Order[]>(() =>
     sortOrdersNewest(loadFromStorage<Order[]>(STORAGE_KEYS.ORDERS, []))
   );
@@ -154,12 +162,30 @@ export const OrderProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       items: CartItem[],
       address: Address,
       paymentMethod: string,
-      customerEmail?: string
+      customerEmail?: string,
+      shippingMethod: DeliveryMethod = 'standard'
     ): Promise<Order> => {
+      if (!isPincodeSupported(address.pincode)) {
+        throw new Error(
+          `Delivery is not available to PIN code ${address.pincode}. Please select a supported delivery PIN code.`
+        );
+      }
+
+      const effectiveMethod: DeliveryMethod =
+        shippingMethod === 'express' && isExpressSupportedForPincode(address.pincode)
+          ? 'express'
+          : 'standard';
+
       const subtotal = items.reduce((sum, item) => sum + item.product.price * item.quantity, 0);
-      const shipping = calculateShippingFee(subtotal);
+      const shipping = calculateShippingFee(subtotal, effectiveMethod);
       const tax = Math.round(subtotal * 0.05);
       const total = subtotal + shipping + tax;
+
+      const timeframe =
+        effectiveMethod === 'express'
+          ? shippingConfig.expressDeliveryDays
+          : shippingConfig.estimatedDeliveryDays;
+      const estimatedDeliveryDates = formatEstimatedDeliveryWindow(timeframe);
 
       const orderItems: OrderItem[] = items.map((ci) => ({
         productId: ci.product.id,
@@ -187,10 +213,11 @@ export const OrderProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         subtotal,
         shipping,
         shippingCost: shipping,
+        shippingMethod: effectiveMethod,
         tax,
         total,
         status: 'confirmed' as OrderStatus,
-        estimatedDelivery: shippingConfig.estimatedDeliveryDays,
+        estimatedDelivery: `${estimatedDeliveryDates} (${timeframe})`,
         timeline: [
           {
             status: 'confirmed',
@@ -218,7 +245,13 @@ export const OrderProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
       return newOrder;
     },
-    [calculateShippingFee, shippingConfig.estimatedDeliveryDays]
+    [
+      calculateShippingFee,
+      isPincodeSupported,
+      isExpressSupportedForPincode,
+      shippingConfig.estimatedDeliveryDays,
+      shippingConfig.expressDeliveryDays,
+    ]
   );
 
   const getOrdersByUser = useCallback(

@@ -13,10 +13,12 @@ import {
   CheckCircle2,
 } from 'lucide-react';
 import Layout from '../components/layout/Layout';
+import PincodeChecker from '../components/common/PincodeChecker';
 import { useShipping } from '../contexts/ShippingContext';
 import { useOrders } from '../contexts/OrderContext';
 import { useAuth } from '../contexts/AuthContext';
 import { formatPrice, formatDate, getStatusColor, getStatusLabel } from '../utils/format';
+import { formatEstimatedDeliveryWindow } from '../utils/shipping';
 
 const ShippingPage: React.FC = () => {
   const { shippingConfig } = useShipping();
@@ -61,6 +63,9 @@ const ShippingPage: React.FC = () => {
             </p>
           </div>
 
+          {/* 6-Digit PIN Code Availability Checker */}
+          <PincodeChecker />
+
           {/* Core Shipping Metrics */}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
             <div className="bg-white rounded-2xl p-6 border border-gray-100 shadow-sm">
@@ -85,14 +90,17 @@ const ShippingPage: React.FC = () => {
                 <Clock className="w-5 h-5" />
               </div>
               <h3 className="font-semibold text-gray-900 text-base">Estimated Delivery Time</h3>
-              <p className="text-2xl font-bold text-gray-900 mt-2">
+              <p className="text-xl font-bold text-gray-900 mt-2">
                 {shippingConfig.estimatedDeliveryDays}
+              </p>
+              <p className="text-xs font-medium text-forest-700 mt-1">
+                Order today: {formatEstimatedDeliveryWindow(shippingConfig.estimatedDeliveryDays)}
               </p>
               <p className="text-xs text-gray-600 mt-1.5 leading-relaxed">
                 {shippingConfig.expressAvailable
-                  ? `Express metro delivery (${shippingConfig.expressDeliveryDays}) also supported at ${formatPrice(
+                  ? `Express (${shippingConfig.expressDeliveryDays}): ${formatPrice(
                       shippingConfig.expressFee
-                    )}.`
+                    )} — est. ${formatEstimatedDeliveryWindow(shippingConfig.expressDeliveryDays)}.`
                   : 'Standard insured live-plant transit across serviceable pincodes.'}
               </p>
             </div>
@@ -132,6 +140,24 @@ const ShippingPage: React.FC = () => {
                   </span>
                 ))}
               </div>
+
+              {shippingConfig.supportedPincodes && shippingConfig.supportedPincodes.length > 0 && (
+                <div className="mt-4 pt-4 border-t border-gray-100">
+                  <p className="text-xs font-semibold text-gray-700 mb-2">
+                    Supported PIN Codes ({shippingConfig.supportedPincodes.length}):
+                  </p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {shippingConfig.supportedPincodes.map((pin) => (
+                      <span
+                        key={pin}
+                        className="font-mono text-[11px] px-2 py-0.5 rounded bg-gray-100 text-gray-700"
+                      >
+                        {pin}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
 
             <div className="bg-white rounded-2xl p-6 border border-gray-100 shadow-sm space-y-3">

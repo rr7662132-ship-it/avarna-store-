@@ -4,6 +4,7 @@ import { useOrders } from '../../contexts/OrderContext';
 import { useProducts } from '../../contexts/ProductContext';
 import { Order, OrderStatus } from '../../types';
 import { formatPrice, formatDate, getStatusColor, getStatusLabel } from '../../utils/format';
+import { getDeliveryMethodLabel } from '../../utils/shipping';
 import { isSupabaseConfigured } from '../../services/supabase';
 import {
   Filter,
@@ -269,6 +270,9 @@ const OrderManager: React.FC = () => {
                             <p className="text-[11px] font-medium text-gray-500 mb-1">
                               {getPaymentMethodLabel(order.paymentMethod)}
                             </p>
+                            <p className="text-[11px] font-medium text-green-700 mb-1.5">
+                              {getDeliveryMethodLabel(order.shippingMethod)}
+                            </p>
                             <select
                               value={order.paymentStatus || 'pending'}
                               onChange={(e) =>
@@ -394,7 +398,15 @@ const OrderManager: React.FC = () => {
                     </div>
 
                     <div className="flex items-center justify-between text-sm">
-                      <span className="text-xs text-gray-500">{formatDateTime(order.createdAt)}</span>
+                      <div>
+                        <span className="text-xs text-gray-500 block">
+                          {formatDateTime(order.createdAt)}
+                        </span>
+                        <span className="text-[11px] font-medium text-green-700">
+                          {getDeliveryMethodLabel(order.shippingMethod)}
+                          {order.estimatedDelivery ? ` • Est. ${order.estimatedDelivery}` : ''}
+                        </span>
+                      </div>
                       <span className="font-bold text-gray-900">{formatPrice(order.total)}</span>
                     </div>
 
@@ -570,6 +582,18 @@ const OrderDetail: React.FC<OrderDetailProps> = ({ order, getProductById, onClos
                 {order.paymentStatus || 'pending'}
               </span>
             </div>
+            <div className="flex justify-between text-gray-600">
+              <span>Delivery Method</span>
+              <span className="font-medium text-gray-900">
+                {getDeliveryMethodLabel(order.shippingMethod)}
+              </span>
+            </div>
+            {order.estimatedDelivery && (
+              <div className="flex justify-between text-gray-600">
+                <span>Estimated Delivery</span>
+                <span className="font-medium text-green-700">{order.estimatedDelivery}</span>
+              </div>
+            )}
             <div className="flex justify-between text-gray-600">
               <span>Subtotal</span>
               <span>{formatPrice(order.subtotal || order.total)}</span>

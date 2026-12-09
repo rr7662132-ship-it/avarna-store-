@@ -1,6 +1,7 @@
 import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
-import { ShippingConfig } from '../types';
+import { DeliveryMethod, ShippingConfig } from '../types';
 import { loadFromStorage, saveToStorage, STORAGE_KEYS } from '../utils/storage';
+import { evaluatePincodeDelivery, PincodeCheckResult } from '../utils/shipping';
 import {
   isSupabaseConfigured,
   getSupabaseClient,
@@ -25,19 +26,52 @@ export const DEFAULT_SHIPPING_CONFIG: ShippingConfig = {
     'Pune',
     'Kolkata',
     'Ahmedabad & Surat',
-    'Jaipur, Chandigarh & Lucknow',
-    'Pan-India (20,000+ Pincodes)',
+    'Jaipur & Lucknow',
   ],
+  supportedPincodes: [
+    '400001',
+    '400050',
+    '110001',
+    '122001',
+    '201301',
+    '560001',
+    '560034',
+    '500001',
+    '600001',
+    '411001',
+    '700001',
+    '380001',
+    '302001',
+    '226001',
+  ],
+  expressPincodes: [],
   policySummary:
     'Live plants are shipped in custom-engineered ventilated eco-boxes with coco-husk moisture wraps on Mondays through Fridays to avoid weekend transit delays.',
   updatedAt: new Date().toISOString(),
 };
 
+function mergeWithDefaults(partial?: Partial<ShippingConfig> | null): ShippingConfig {
+  if (!partial) return DEFAULT_SHIPPING_CONFIG;
+  return {
+    ...DEFAULT_SHIPPING_CONFIG,
+    ...partial,
+    supportedPincodes: Array.isArray(partial.supportedPincodes)
+      ? partial.supportedPincodes
+      : DEFAULT_SHIPPING_CONFIG.supportedPincodes,
+    expressPincodes: Array.isArray(partial.expressPincodes)
+      ? partial.expressPincodes
+      : DEFAULT_SHIPPING_CONFIG.expressPincodes,
+  };
+}
+
 interface ShippingContextValue {
   shippingConfig: ShippingConfig;
   cloudSynced: boolean;
   loading: boolean;
-  calculateShippingFee: (subtotal: number) => number;
+  calculateShippingFee: (subtotal: number, method?: DeliveryMethod) => number;
+  checkPincode: (pincode: string) => PincodeCheckResult;
+  isPincodeSupported: (pincode: string) => boolean;
+  isExpressSupportedForPincode: (pincode: string) => boolean;
   updateShippingConfig: (updates: Partial<ShippingConfig>) => Promise<boolean>;
   refreshShippingConfig: () => Promise<void>;
 }
@@ -47,7 +81,7 @@ const ShippingContext = createContext<ShippingContextValue | undefined>(undefine
 export const ShippingProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [shippingConfig, setShippingConfig] = useState<ShippingConfig>(() => {
     const stored = loadFromStorage<Partial<ShippingConfig> | null>(STORAGE_KEYS.SHIPPING_CONFIG, null);
-    return stored ? { ...DEFAULT_SHIPPING_CONFIG, ...stored } : DEFAULT_SHIPPING_CONFIG;
+    return mergeWithDefaults(stored);
   });
   const [cloudSynced, setCloudSynced] = useState(false);
   const [loading, setLoading] = useState(isSupabaseConfigured());
@@ -61,7 +95,7 @@ export const ShippingProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       const { config, tableAvailable } = await getSupabaseShippingConfig();
       setCloudSynced(tableAvailable);
       if (config) {
-        const merged = { ...DEFAULT_SHIPPING_CONFIG, ...config };
+        const merged = mergeWithDefaults(config);
         setShippingConfig(merged);
         saveToStorage(STORAGE_KEYS.SHIPPING_CONFIG, merged);
       }
@@ -79,7 +113,7 @@ export const ShippingProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       if (e.key === STORAGE_KEYS.SHIPPING_CONFIG && e.newValue) {
         try {
           const parsed = JSON.parse(e.newValue) as Partial<ShippingConfig>;
-          setShippingConfig({ ...DEFAULT_SHIPPING_CONFIG, ...parsed });
+          setShippingConfig(mergeWithDefaults(parsed));
         } catch {
           // ignore
         }
@@ -112,8 +146,11 @@ export const ShippingProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   }, [refreshShippingConfig]);
 
   const calculateShippingFee = useCallback(
-    (subtotal: number): number => {
+    (subtotal: number, method: DeliveryMethod = 'standard'): number => {
       if (subtotal <= 0) return 0;
+      if (method === 'express' && shippingConfig.expressAvailable) {
+        return Math.max(0, shippingConfig.expressFee);
+      }
       if (
         shippingConfig.freeShippingEnabled &&
         subtotal >= shippingConfig.freeShippingThreshold
@@ -122,6 +159,21 @@ export const ShippingProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       }
       return Math.max(0, shippingConfig.standardFee);
     },
+    [shippingConfig]
+  );
+
+  const checkPincode = useCallback(
+    (pincode: string): PincodeCheckResult => evaluatePincodeDelivery(pincode, shippingConfig),
+    [shippingConfig]
+  );
+
+  const isPincodeSupported = useCallback(
+    (pincode: string): boolean => evaluatePincodeDelivery(pincode, shippingConfig).supported,
+    [shippingConfig]
+  );
+
+  const isExpressSupportedForPincode = useCallback(
+    (pincode: string): boolean => evaluatePincodeDelivery(pincode, shippingConfig).expressSupported,
     [shippingConfig]
   );
 
@@ -152,6 +204,9 @@ export const ShippingProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         cloudSynced,
         loading,
         calculateShippingFee,
+        checkPincode,
+        isPincodeSupported,
+        isExpressSupportedForPincode,
         updateShippingConfig,
         refreshShippingConfig,
       }}

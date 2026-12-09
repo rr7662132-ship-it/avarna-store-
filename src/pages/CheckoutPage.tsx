@@ -13,19 +13,24 @@ import {
   Smartphone,
   ArrowLeft,
   Check,
+  Zap,
+  XCircle,
 } from 'lucide-react';
 import { useCart } from '../contexts/CartContext';
 import { useAuth } from '../contexts/AuthContext';
 import { useOrders } from '../contexts/OrderContext';
 import { useShipping } from '../contexts/ShippingContext';
-import { Address, Order } from '../types';
+import { Address, DeliveryMethod, Order } from '../types';
 import { formatPrice, generateId } from '../utils/format';
 import { saveToStorage, loadFromStorage, STORAGE_KEYS } from '../utils/storage';
+import {
+  formatEstimatedDeliveryWindow,
+  getDeliveryMethodLabel,
+  isValidPincode,
+  normalizePincode,
+} from '../utils/shipping';
 import Layout from '../components/layout/Layout';
-
-const FREE_SHIPPING_THRESHOLD = 999;
-const SHIPPING_COST = 99;
-const TAX_RATE = 0.05;
+import PincodeChecker from '../components/common/PincodeChecker';
 
 interface AddressFormData {
   name: string;
@@ -54,10 +59,15 @@ const steps = [
 ];
 
 const CheckoutPage: React.FC = () => {
-  const { items, subtotal, shipping, tax, total, clearCart } = useCart();
+  const { items, subtotal, tax, clearCart } = useCart();
   const { user, isAuthenticated } = useAuth();
   const { createOrder } = useOrders();
-  const { shippingConfig } = useShipping();
+  const {
+    shippingConfig,
+    calculateShippingFee,
+    isPincodeSupported,
+    isExpressSupportedForPincode,
+  } = useShipping();
   const navigate = useNavigate();
 
   const [currentStep, setCurrentStep] = useState(1);
@@ -67,10 +77,43 @@ const CheckoutPage: React.FC = () => {
   const [addressForm, setAddressForm] = useState<AddressFormData>(initialAddressForm);
   const [saveAddress, setSaveAddress] = useState(true);
   const [formErrors, setFormErrors] = useState<Partial<AddressFormData>>({});
+  const [deliveryMethod, setDeliveryMethod] = useState<DeliveryMethod>('standard');
   const [paymentMethod, setPaymentMethod] = useState<string>('cod');
   const [orderId, setOrderId] = useState<string>('');
   const [placedOrder, setPlacedOrder] = useState<Order | null>(null);
   const [isPlacingOrder, setIsPlacingOrder] = useState(false);
+  const [checkoutError, setCheckoutError] = useState<string>('');
+
+  const selectedAddress =
+    savedAddresses.find((a) => a.id === selectedAddressId) || savedAddresses[0] || null;
+
+  const activePincode = showNewAddressForm
+    ? normalizePincode(addressForm.pincode)
+    : normalizePincode(selectedAddress?.pincode || '');
+
+  const isActivePincodeValid = isValidPincode(activePincode);
+  const isActivePincodeSupported = isActivePincodeValid && isPincodeSupported(activePincode);
+  const expressSupportedForAddress =
+    isActivePincodeSupported && isExpressSupportedForPincode(activePincode);
+
+  const effectiveDeliveryMethod: DeliveryMethod =
+    deliveryMethod === 'express' && expressSupportedForAddress ? 'express' : 'standard';
+
+  const standardShippingFee = calculateShippingFee(subtotal, 'standard');
+  const expressShippingFee = calculateShippingFee(subtotal, 'express');
+  const activeShipping = calculateShippingFee(subtotal, effectiveDeliveryMethod);
+  const activeTotal = subtotal + activeShipping + tax;
+
+  const standardDeliveryEstimate = formatEstimatedDeliveryWindow(shippingConfig.estimatedDeliveryDays);
+  const expressDeliveryEstimate = formatEstimatedDeliveryWindow(shippingConfig.expressDeliveryDays);
+  const activeDeliveryEstimate =
+    effectiveDeliveryMethod === 'express' ? expressDeliveryEstimate : standardDeliveryEstimate;
+
+  useEffect(() => {
+    if (!expressSupportedForAddress && deliveryMethod === 'express') {
+      setDeliveryMethod('standard');
+    }
+  }, [expressSupportedForAddress, deliveryMethod]);
 
   // Redirect if not logged in
   useEffect(() => {
@@ -105,18 +148,24 @@ const CheckoutPage: React.FC = () => {
     if (!addressForm.addressLine1.trim()) errors.addressLine1 = 'Address is required';
     if (!addressForm.city.trim()) errors.city = 'City is required';
     if (!addressForm.state.trim()) errors.state = 'State is required';
-    if (!addressForm.pincode.trim()) errors.pincode = 'Pincode is required';
-    else if (!/^\d{6}$/.test(addressForm.pincode.trim())) errors.pincode = 'Enter valid 6-digit pincode';
+    const cleanPin = normalizePincode(addressForm.pincode);
+    if (!cleanPin) errors.pincode = 'Pincode is required';
+    else if (!isValidPincode(cleanPin)) errors.pincode = 'Enter valid 6-digit pincode';
+    else if (!isPincodeSupported(cleanPin)) {
+      errors.pincode = `Sorry, delivery is not available to PIN code ${cleanPin}.`;
+    }
 
     setFormErrors(errors);
     return Object.keys(errors).length === 0;
   };
 
   const handleAddressFormChange = (field: keyof AddressFormData, value: string) => {
-    setAddressForm((prev) => ({ ...prev, [field]: value }));
+    const nextValue = field === 'pincode' ? normalizePincode(value) : value;
+    setAddressForm((prev) => ({ ...prev, [field]: nextValue }));
     if (formErrors[field]) {
       setFormErrors((prev) => ({ ...prev, [field]: undefined }));
     }
+    if (checkoutError) setCheckoutError('');
   };
 
   const handleAddNewAddress = (): Address | null => {
@@ -127,6 +176,7 @@ const CheckoutPage: React.FC = () => {
       userId: user?.id || 'guest',
       email: user?.email,
       ...addressForm,
+      pincode: normalizePincode(addressForm.pincode),
       isDefault: savedAddresses.length === 0,
     };
 
@@ -144,6 +194,7 @@ const CheckoutPage: React.FC = () => {
   };
 
   const handleNextFromAddress = () => {
+    setCheckoutError('');
     if (showNewAddressForm) {
       const createdAddr = handleAddNewAddress();
       if (!createdAddr) return;
@@ -151,7 +202,14 @@ const CheckoutPage: React.FC = () => {
       window.scrollTo({ top: 0, behavior: 'smooth' });
       return;
     }
-    if (!selectedAddressId) {
+    if (!selectedAddress) {
+      setCheckoutError('Please select or add a delivery address.');
+      return;
+    }
+    if (!isPincodeSupported(selectedAddress.pincode)) {
+      setCheckoutError(
+        `Delivery is not available to PIN code ${selectedAddress.pincode}. Please select or add an address with a supported PIN code.`
+      );
       return;
     }
     setCurrentStep(2);
@@ -159,55 +217,37 @@ const CheckoutPage: React.FC = () => {
   };
 
   const handlePlaceOrder = async () => {
-    const selectedAddress =
-      savedAddresses.find((a) => a.id === selectedAddressId) || savedAddresses[0];
     if (!selectedAddress) {
       setCurrentStep(1);
       return;
     }
+    if (!isPincodeSupported(selectedAddress.pincode)) {
+      setCheckoutError(
+        `Orders cannot be placed for unsupported PIN code ${selectedAddress.pincode}. Please update your delivery address.`
+      );
+      return;
+    }
 
+    setCheckoutError('');
     setIsPlacingOrder(true);
     try {
       const created = await createOrder(
         items,
         selectedAddress,
         paymentMethod,
-        user?.email
+        user?.email,
+        effectiveDeliveryMethod
       );
       setOrderId(created.id);
       setPlacedOrder(created);
       clearCart();
       setCurrentStep(3);
       window.scrollTo({ top: 0, behavior: 'smooth' });
+    } catch (err: any) {
+      setCheckoutError(err?.message || 'Unable to place order for this delivery location.');
     } finally {
       setIsPlacingOrder(false);
     }
-  };
-
-  const getEstimatedDelivery = (): string => {
-    const today = new Date();
-    const deliveryStart = new Date(today);
-    const deliveryEnd = new Date(today);
-    let businessDaysAdded = 0;
-
-    while (businessDaysAdded < 5) {
-      deliveryStart.setDate(deliveryStart.getDate() + 1);
-      if (deliveryStart.getDay() !== 0 && deliveryStart.getDay() !== 6) {
-        businessDaysAdded++;
-      }
-    }
-    businessDaysAdded = 0;
-    while (businessDaysAdded < 7) {
-      deliveryEnd.setDate(deliveryEnd.getDate() + 1);
-      if (deliveryEnd.getDay() !== 0 && deliveryEnd.getDay() !== 6) {
-        businessDaysAdded++;
-      }
-    }
-
-    const formatDate = (d: Date) =>
-      d.toLocaleDateString('en-IN', { month: 'short', day: 'numeric' });
-
-    return `${formatDate(deliveryStart)} - ${formatDate(deliveryEnd)}`;
   };
 
   if (!isAuthenticated) return null;
@@ -265,43 +305,74 @@ const CheckoutPage: React.FC = () => {
               <div className="space-y-6">
                 <h2 className="text-2xl font-bold text-gray-900">Delivery Address</h2>
 
+                <PincodeChecker
+                  initialPincode={activePincode}
+                  subtotal={subtotal}
+                  compact
+                />
+
                 {/* Saved Addresses */}
                 {savedAddresses.length > 0 && !showNewAddressForm && (
                   <div className="space-y-3">
-                    {savedAddresses.map((address) => (
-                      <label
-                        key={address.id}
-                        className={`block p-4 rounded-xl border-2 cursor-pointer transition-all duration-200 ${
-                          selectedAddressId === address.id
-                            ? 'border-green-600 bg-green-50/50 shadow-sm'
-                            : 'border-gray-200 hover:border-gray-300 bg-white'
-                        }`}
-                      >
-                        <div className="flex items-start gap-3">
-                          <input
-                            type="radio"
-                            name="address"
-                            checked={selectedAddressId === address.id}
-                            onChange={() => setSelectedAddressId(address.id)}
-                            className="mt-1 w-4 h-4 text-green-700 focus:ring-green-600"
-                          />
-                          <div>
-                            <p className="font-semibold text-gray-900">{address.name}</p>
-                            <p className="text-sm text-gray-600 mt-0.5">
-                              {address.addressLine1}
-                              {address.addressLine2 && `, ${address.addressLine2}`}
-                            </p>
-                            <p className="text-sm text-gray-600">
-                              {address.city}, {address.state} - {address.pincode}
-                            </p>
-                            <p className="text-sm text-gray-500 mt-1">Phone: {address.phone}</p>
+                    {savedAddresses.map((address) => {
+                      const supported = isPincodeSupported(address.pincode);
+                      return (
+                        <label
+                          key={address.id}
+                          className={`block p-4 rounded-xl border-2 cursor-pointer transition-all duration-200 ${
+                            selectedAddressId === address.id
+                              ? supported
+                                ? 'border-green-600 bg-green-50/50 shadow-sm'
+                                : 'border-red-400 bg-red-50/40 shadow-sm'
+                              : 'border-gray-200 hover:border-gray-300 bg-white'
+                          }`}
+                        >
+                          <div className="flex items-start gap-3">
+                            <input
+                              type="radio"
+                              name="address"
+                              checked={selectedAddressId === address.id}
+                              onChange={() => {
+                                setSelectedAddressId(address.id);
+                                if (checkoutError) setCheckoutError('');
+                              }}
+                              className="mt-1 w-4 h-4 text-green-700 focus:ring-green-600"
+                            />
+                            <div className="flex-1">
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <p className="font-semibold text-gray-900">{address.name}</p>
+                                {!supported ? (
+                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-red-100 text-red-700">
+                                    <XCircle className="w-3.5 h-3.5" />
+                                    PIN {address.pincode} not serviceable
+                                  </span>
+                                ) : (
+                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-green-100 text-green-700">
+                                    <CheckCircle2 className="w-3.5 h-3.5" />
+                                    Delivery available
+                                  </span>
+                                )}
+                              </div>
+                              <p className="text-sm text-gray-600 mt-0.5">
+                                {address.addressLine1}
+                                {address.addressLine2 && `, ${address.addressLine2}`}
+                              </p>
+                              <p className="text-sm text-gray-600">
+                                {address.city}, {address.state} - {address.pincode}
+                              </p>
+                              <p className="text-sm text-gray-500 mt-1">Phone: {address.phone}</p>
+                            </div>
                           </div>
-                        </div>
-                      </label>
-                    ))}
+                        </label>
+                      );
+                    })}
 
                     <button
-                      onClick={() => setShowNewAddressForm(true)}
+                      type="button"
+                      onClick={() => {
+                        setShowNewAddressForm(true);
+                        if (checkoutError) setCheckoutError('');
+                      }}
                       className="flex items-center gap-2 text-sm font-medium text-green-700 hover:text-green-800 transition-colors mt-2"
                     >
                       <Plus className="w-4 h-4" />
@@ -445,6 +516,27 @@ const CheckoutPage: React.FC = () => {
                         {formErrors.pincode && (
                           <p className="mt-1 text-xs text-red-500">{formErrors.pincode}</p>
                         )}
+                        {!formErrors.pincode && isValidPincode(addressForm.pincode) && (
+                          <p
+                            className={`mt-1 text-xs flex items-center gap-1 ${
+                              isPincodeSupported(addressForm.pincode)
+                                ? 'text-green-700'
+                                : 'text-red-600'
+                            }`}
+                          >
+                            {isPincodeSupported(addressForm.pincode) ? (
+                              <>
+                                <CheckCircle2 className="w-3.5 h-3.5" />
+                                Deliverable • Est. {standardDeliveryEstimate}
+                              </>
+                            ) : (
+                              <>
+                                <XCircle className="w-3.5 h-3.5" />
+                                Sorry, delivery is not available to PIN {addressForm.pincode}.
+                              </>
+                            )}
+                          </p>
+                        )}
                       </div>
 
                       {/* Save Address Checkbox */}
@@ -477,9 +569,17 @@ const CheckoutPage: React.FC = () => {
                   </div>
                 )}
 
+                {checkoutError && (
+                  <div className="flex items-start gap-2.5 p-3.5 rounded-xl bg-red-50 border border-red-200 text-sm text-red-800">
+                    <AlertTriangle className="w-4 h-4 text-red-600 flex-shrink-0 mt-0.5" />
+                    <span>{checkoutError}</span>
+                  </div>
+                )}
+
                 {/* Next Button */}
                 <div className="flex justify-end">
                   <button
+                    type="button"
                     onClick={handleNextFromAddress}
                     className="bg-green-800 hover:bg-green-900 text-white font-semibold py-3 px-8 rounded-xl transition-all duration-200 shadow-lg shadow-green-800/20 flex items-center gap-2"
                   >
@@ -490,17 +590,145 @@ const CheckoutPage: React.FC = () => {
               </div>
             )}
 
-            {/* Step 2: Payment */}
+            {/* Step 2: Delivery Method & Payment */}
             {currentStep === 2 && (
               <div className="space-y-6">
                 <div className="flex items-center gap-3">
                   <button
+                    type="button"
                     onClick={() => setCurrentStep(1)}
                     className="text-gray-400 hover:text-gray-600 transition-colors"
                   >
                     <ArrowLeft className="w-5 h-5" />
                   </button>
-                  <h2 className="text-2xl font-bold text-gray-900">Payment Method</h2>
+                  <h2 className="text-2xl font-bold text-gray-900">Delivery &amp; Payment</h2>
+                </div>
+
+                {/* Selected Address Summary */}
+                {selectedAddress && (
+                  <div className="bg-white rounded-2xl shadow-sm border border-gray-100 p-4 flex items-center justify-between gap-4">
+                    <div className="flex items-start gap-3">
+                      <MapPin className="w-5 h-5 text-green-700 mt-0.5 flex-shrink-0" />
+                      <div className="text-sm">
+                        <p className="font-semibold text-gray-900">
+                          Delivering to {selectedAddress.name} • PIN {selectedAddress.pincode}
+                        </p>
+                        <p className="text-gray-600">
+                          {selectedAddress.addressLine1}, {selectedAddress.city}, {selectedAddress.state}
+                        </p>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setCurrentStep(1)}
+                      className="text-xs font-semibold text-green-700 hover:text-green-800 whitespace-nowrap"
+                    >
+                      Change
+                    </button>
+                  </div>
+                )}
+
+                {/* Delivery Method Selector */}
+                <div className="bg-white rounded-2xl shadow-sm border border-gray-100 p-5 space-y-3">
+                  <h3 className="text-base font-bold text-gray-900 flex items-center gap-2">
+                    <Truck className="w-5 h-5 text-green-700" />
+                    Choose Delivery Method
+                  </h3>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    {/* Standard Delivery */}
+                    <label
+                      className={`block p-4 rounded-xl border-2 cursor-pointer transition-all ${
+                        effectiveDeliveryMethod === 'standard'
+                          ? 'border-green-600 bg-green-50/50 shadow-sm'
+                          : 'border-gray-200 hover:border-gray-300 bg-white'
+                      }`}
+                    >
+                      <div className="flex items-start gap-3">
+                        <input
+                          type="radio"
+                          name="deliveryMethod"
+                          value="standard"
+                          checked={effectiveDeliveryMethod === 'standard'}
+                          onChange={() => setDeliveryMethod('standard')}
+                          className="mt-1 w-4 h-4 text-green-700 focus:ring-green-600"
+                        />
+                        <div className="flex-1 min-w-0">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-semibold text-gray-900 flex items-center gap-1.5">
+                              <Truck className="w-4 h-4 text-green-700" />
+                              Standard
+                            </span>
+                            <span
+                              className={`text-sm font-bold ${
+                                standardShippingFee === 0 ? 'text-green-700' : 'text-gray-900'
+                              }`}
+                            >
+                              {standardShippingFee === 0 ? 'FREE' : formatPrice(standardShippingFee)}
+                            </span>
+                          </div>
+                          <p className="text-xs text-gray-600 mt-1">
+                            Est. delivery: <strong className="text-gray-900">{standardDeliveryEstimate}</strong>
+                          </p>
+                          <p className="text-[11px] text-gray-500 mt-0.5">
+                            ({shippingConfig.estimatedDeliveryDays})
+                          </p>
+                        </div>
+                      </div>
+                    </label>
+
+                    {/* Express Delivery */}
+                    <label
+                      className={`block p-4 rounded-xl border-2 transition-all ${
+                        !expressSupportedForAddress
+                          ? 'border-gray-200 bg-gray-50 opacity-70 cursor-not-allowed'
+                          : effectiveDeliveryMethod === 'express'
+                          ? 'border-green-600 bg-green-50/50 shadow-sm cursor-pointer'
+                          : 'border-gray-200 hover:border-gray-300 bg-white cursor-pointer'
+                      }`}
+                    >
+                      <div className="flex items-start gap-3">
+                        <input
+                          type="radio"
+                          name="deliveryMethod"
+                          value="express"
+                          disabled={!expressSupportedForAddress}
+                          checked={effectiveDeliveryMethod === 'express'}
+                          onChange={() => {
+                            if (expressSupportedForAddress) setDeliveryMethod('express');
+                          }}
+                          className="mt-1 w-4 h-4 text-green-700 focus:ring-green-600 disabled:opacity-50"
+                        />
+                        <div className="flex-1 min-w-0">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-semibold text-gray-900 flex items-center gap-1.5">
+                              <Zap className="w-4 h-4 text-amber-600" />
+                              Express
+                            </span>
+                            <span className="text-sm font-bold text-gray-900">
+                              {formatPrice(expressShippingFee)}
+                            </span>
+                          </div>
+                          {expressSupportedForAddress ? (
+                            <>
+                              <p className="text-xs text-gray-600 mt-1">
+                                Est. delivery: <strong className="text-gray-900">{expressDeliveryEstimate}</strong>
+                              </p>
+                              <p className="text-[11px] text-gray-500 mt-0.5">
+                                ({shippingConfig.expressDeliveryDays})
+                              </p>
+                            </>
+                          ) : (
+                            <p className="text-xs text-red-600 mt-1">
+                              {!shippingConfig.expressAvailable
+                                ? 'Express delivery currently disabled'
+                                : `Not available for PIN ${activePincode}`}
+                            </p>
+                          )}
+                        </div>
+                      </div>
+                    </label>
+                  </div>
                 </div>
 
                 {/* Demo Banner */}
@@ -609,11 +837,19 @@ const CheckoutPage: React.FC = () => {
                   </label>
                 </div>
 
+                {checkoutError && (
+                  <div className="flex items-start gap-2.5 p-3.5 rounded-xl bg-red-50 border border-red-200 text-sm text-red-800">
+                    <AlertTriangle className="w-4 h-4 text-red-600 flex-shrink-0 mt-0.5" />
+                    <span>{checkoutError}</span>
+                  </div>
+                )}
+
                 {/* Place Order */}
                 <div className="flex justify-end">
                   <button
+                    type="button"
                     onClick={handlePlaceOrder}
-                    disabled={isPlacingOrder}
+                    disabled={isPlacingOrder || !isActivePincodeSupported}
                     className="bg-green-800 hover:bg-green-900 text-white font-semibold py-3 px-8 rounded-xl transition-all duration-200 shadow-lg shadow-green-800/20 disabled:opacity-60 disabled:cursor-not-allowed flex items-center gap-2"
                   >
                     {isPlacingOrder ? (
@@ -623,7 +859,7 @@ const CheckoutPage: React.FC = () => {
                       </>
                     ) : (
                       <>
-                        Place Order • {formatPrice(total)}
+                        Place Order • {formatPrice(activeTotal)}
                         <ChevronRight className="w-4 h-4" />
                       </>
                     )}
@@ -688,10 +924,20 @@ const CheckoutPage: React.FC = () => {
                     </div>
                     <div>
                       <p className="text-xs font-medium text-gray-500 uppercase tracking-wider">
+                        Delivery Method
+                      </p>
+                      <p className="mt-1 text-sm font-semibold text-gray-900">
+                        {getDeliveryMethodLabel(
+                          placedOrder?.shippingMethod || effectiveDeliveryMethod
+                        )}
+                      </p>
+                    </div>
+                    <div>
+                      <p className="text-xs font-medium text-gray-500 uppercase tracking-wider">
                         Total Amount
                       </p>
                       <p className="mt-1 text-sm font-bold text-green-700">
-                        {formatPrice(placedOrder?.total ?? total)}
+                        {formatPrice(placedOrder?.total ?? activeTotal)}
                       </p>
                     </div>
                   </div>
@@ -702,7 +948,7 @@ const CheckoutPage: React.FC = () => {
                       <span>
                         Estimated delivery:{' '}
                         <span className="font-semibold text-gray-900">
-                          {placedOrder?.estimatedDelivery || shippingConfig.estimatedDeliveryDays}
+                          {placedOrder?.estimatedDelivery || activeDeliveryEstimate}
                         </span>
                       </span>
                     </div>
@@ -770,11 +1016,25 @@ const CheckoutPage: React.FC = () => {
                     <span className="font-medium text-gray-900">{formatPrice(subtotal)}</span>
                   </div>
                   <div className="flex justify-between text-gray-600">
+                    <span>Delivery Method</span>
+                    <span className="font-medium text-gray-900">
+                      {getDeliveryMethodLabel(effectiveDeliveryMethod)}
+                    </span>
+                  </div>
+                  <div className="flex justify-between text-gray-600">
+                    <span>Est. Delivery</span>
+                    <span className="font-medium text-green-700 text-right">
+                      {activeDeliveryEstimate}
+                    </span>
+                  </div>
+                  <div className="flex justify-between text-gray-600">
                     <span>Shipping</span>
-                    {shipping === 0 ? (
+                    {activeShipping === 0 ? (
                       <span className="font-medium text-green-600">FREE</span>
                     ) : (
-                      <span className="font-medium text-gray-900">{formatPrice(shipping)}</span>
+                      <span className="font-medium text-gray-900">
+                        {formatPrice(activeShipping)}
+                      </span>
                     )}
                   </div>
                   <div className="flex justify-between text-gray-600">
@@ -785,7 +1045,7 @@ const CheckoutPage: React.FC = () => {
                     <div className="flex justify-between">
                       <span className="font-bold text-gray-900">Total</span>
                       <span className="font-bold text-green-800 text-lg">
-                        {formatPrice(total)}
+                        {formatPrice(activeTotal)}
                       </span>
                     </div>
                   </div>
