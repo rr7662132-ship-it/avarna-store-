@@ -15,6 +15,32 @@ export const STORAGE_KEYS = {
 } as const;
 
 /**
+ * Scope persisted browser state strictly per authenticated user (or 'guest').
+ */
+export function getUserScopedKey(baseKey: string, userId?: string | null): string {
+  const cleanId = (userId || '').trim();
+  return cleanId ? `${baseKey}__${cleanId}` : `${baseKey}__guest`;
+}
+
+/**
+ * Clear session/account-specific cached data on logout so the next logged-in user
+ * or newly registered customer never inherits another customer's cached state.
+ */
+export function clearCustomerSessionCaches(): void {
+  const sessionKeys = [
+    STORAGE_KEYS.USER,
+    STORAGE_KEYS.ADMIN_AUTH,
+    STORAGE_KEYS.ORDERS,
+    STORAGE_KEYS.CART,
+    STORAGE_KEYS.WISHLIST,
+    STORAGE_KEYS.ADDRESSES,
+  ];
+  for (const key of sessionKeys) {
+    removeFromStorage(key);
+  }
+}
+
+/**
  * Save data to localStorage with JSON serialization.
  */
 export function saveToStorage<T>(key: string, data: T): void {

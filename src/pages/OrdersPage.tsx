@@ -27,6 +27,7 @@ import { getDeliveryMethodLabel } from '../utils/shipping';
 import {
   canCancelOrder,
   evaluateReturnEligibility,
+  isOrderOwnedByUser,
   shouldInitiateCancellationRefund,
 } from '../utils/returns';
 import Layout from '../components/layout/Layout';
@@ -70,12 +71,7 @@ const OrdersPage: React.FC = () => {
 
   const visibleOrders = isAdmin
     ? orders
-    : orders.filter(
-        (o) =>
-          !o.userId ||
-          o.userId === user?.id ||
-          (o.customerEmail && o.customerEmail === user?.email)
-      );
+    : orders.filter((o) => isOrderOwnedByUser(o, user));
 
   const sortedOrders = [...visibleOrders].sort(
     (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
@@ -468,33 +464,82 @@ const OrdersPage: React.FC = () => {
                               Admin Note: {order.returnRequest.adminNote}
                             </p>
                           )}
+                          {order.returnRequest.status === 'refunded' && (
+                            <p className="text-emerald-800 font-semibold">
+                              Refund Completed ({formatPrice(order.returnRequest.refundAmount)})
+                              {order.returnRequest.refundReference
+                                ? ` • Ref: ${order.returnRequest.refundReference}`
+                                : ''}
+                              {order.returnRequest.refundConfirmedAt
+                                ? ` • ${formatDate(order.returnRequest.refundConfirmedAt)}`
+                                : ''}
+                            </p>
+                          )}
                         </div>
                       ) : (
-                        <div className="flex flex-wrap items-center gap-2">
-                          {cancellable && (
-                            <button
-                              type="button"
-                              onClick={(e) => handleOpenCancelModal(e, order)}
-                              className="inline-flex items-center gap-1.5 text-xs font-semibold text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200 px-3 py-1.5 rounded-lg transition-colors"
-                            >
-                              <XCircle className="w-3.5 h-3.5" />
-                              Cancel Order
-                            </button>
-                          )}
+                        <div className="space-y-1.5">
+                          <div className="flex flex-wrap items-center gap-2">
+                            {cancellable && (
+                              <button
+                                type="button"
+                                onClick={(e) => handleOpenCancelModal(e, order)}
+                                className="inline-flex items-center gap-1.5 text-xs font-semibold text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200 px-3 py-1.5 rounded-lg transition-colors"
+                              >
+                                <XCircle className="w-3.5 h-3.5" />
+                                Cancel Order
+                              </button>
+                            )}
 
-                          {returnEligibility.eligible ? (
-                            <Link
-                              to={`/returns?orderId=${order.id}`}
-                              className="inline-flex items-center gap-1.5 text-xs font-semibold text-amber-800 bg-amber-50 hover:bg-amber-100 border border-amber-200 px-3 py-1.5 rounded-lg transition-colors"
-                            >
-                              <RotateCcw className="w-3.5 h-3.5" />
-                              Request Return / Refund
-                            </Link>
-                          ) : (
-                            order.status === 'delivered' &&
-                            returnEligibility.reason && (
-                              <p className="text-xs text-gray-500">{returnEligibility.reason}</p>
-                            )
+                            {returnEligibility.eligible ? (
+                              <Link
+                                to={`/returns?orderId=${order.id}`}
+                                className="inline-flex items-center gap-1.5 text-xs font-semibold text-amber-800 bg-amber-50 hover:bg-amber-100 border border-amber-200 px-3 py-1.5 rounded-lg transition-colors"
+                              >
+                                <RotateCcw className="w-3.5 h-3.5" />
+                                Request Return / Refund
+                              </Link>
+                            ) : (
+                              order.status === 'delivered' &&
+                              returnEligibility.reason && (
+                                <p className="text-xs text-rose-700 font-medium">
+                                  {returnEligibility.reason}
+                                </p>
+                              )
+                            )}
+                          </div>
+                          {returnEligibility.eligible && (
+                            <p className="text-[11px] text-gray-500">
+                              {returnEligibility.livePlantsWithinWindow && returnEligibility.livePlantDeadline
+                                ? `Live plant return deadline: ${new Date(
+                                    returnEligibility.livePlantDeadline
+                                  ).toLocaleString('en-IN', {
+                                    day: 'numeric',
+                                    month: 'short',
+                                    year: 'numeric',
+                                    hour: '2-digit',
+                                    minute: '2-digit',
+                                  })}`
+                                : ''}
+                              {returnEligibility.livePlantsWithinWindow &&
+                              returnEligibility.accessoriesWithinWindow &&
+                              returnEligibility.hasLivePlants &&
+                              returnEligibility.hasAccessories
+                                ? ' • '
+                                : ''}
+                              {returnEligibility.accessoriesWithinWindow &&
+                              returnEligibility.hasAccessories &&
+                              returnEligibility.accessoryDeadline
+                                ? `Accessory return deadline: ${new Date(
+                                    returnEligibility.accessoryDeadline
+                                  ).toLocaleString('en-IN', {
+                                    day: 'numeric',
+                                    month: 'short',
+                                    year: 'numeric',
+                                    hour: '2-digit',
+                                    minute: '2-digit',
+                                  })}`
+                                : ''}
+                            </p>
                           )}
                         </div>
                       )}

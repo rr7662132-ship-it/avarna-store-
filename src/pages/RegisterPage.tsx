@@ -95,12 +95,17 @@ const RegisterPage: React.FC = () => {
 
     setLoading(true);
     try {
-      const result = await register(formData.name.trim(), formData.email.trim(), formData.password);
+      const result = await register(
+        formData.name.trim(),
+        formData.email.trim(),
+        formData.password,
+        formData.phone.trim()
+      );
       if (result) {
         setSuccess(true);
         setTimeout(() => navigate('/', { replace: true }), 1500);
       } else {
-        setGeneralError('Registration failed. This email may already be in use.');
+        setGeneralError('Registration failed. This email is already in use or restricted.');
       }
     } catch {
       setGeneralError('An unexpected error occurred. Please try again.');

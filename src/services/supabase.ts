@@ -10,6 +10,8 @@ import {
   RefundStatus,
 } from '../types';
 import { getPincodeValidationError, isValidPincode } from '../utils/shipping';
+import { isPaymentMethodAvailable, ONLINE_PAYMENTS_ENABLED } from '../utils/payment';
+import { canCancelOrder, evaluateReturnEligibility } from '../utils/returns';
 
 function isValidUrl(url: string): boolean {
   return Boolean(
@@ -336,17 +338,33 @@ function mapRowToOrder(row: any): Order {
   };
 }
 
+export interface SupabaseActorContext {
+  userId?: string;
+  email?: string;
+  isAdmin?: boolean;
+}
+
 /**
- * Fetch all orders from Supabase ordered newest-first.
+ * Fetch orders from Supabase ordered newest-first, scoped by actor ownership.
+ * Non-admin customers only receive orders belonging to their userId/email.
  */
-export async function getSupabaseOrders(): Promise<Order[] | null> {
+export async function getSupabaseOrders(actor?: SupabaseActorContext): Promise<Order[] | null> {
   const client = getSupabaseClient();
   if (!client) return null;
+  if (actor && !actor.isAdmin && !actor.userId) {
+    return [];
+  }
   try {
-    const { data, error } = await client
+    let query = client
       .from('orders')
       .select('*')
       .order('created_at', { ascending: false });
+
+    if (actor && !actor.isAdmin && actor.userId) {
+      query = query.eq('user_id', actor.userId);
+    }
+
+    const { data, error } = await query;
 
     if (error) {
       console.warn('Supabase orders fetch error:', error.message);
@@ -514,6 +532,24 @@ export async function validateAndCreateSupabaseOrder(
     return { ok: false, error: pinErr };
   }
 
+  if (!isPaymentMethodAvailable(order.paymentMethod)) {
+    return {
+      ok: false,
+      error: 'Selected payment method is unavailable until online payment gateway integration is completed. Please choose Cash on Delivery.',
+    };
+  }
+
+  if (
+    !ONLINE_PAYMENTS_ENABLED &&
+    order.paymentMethod?.toLowerCase() !== 'cod' &&
+    (order.paymentStatus === 'completed' || order.paymentStatus === 'paid')
+  ) {
+    return {
+      ok: false,
+      error: 'Online payment verification failed: payment gateway is not enabled.',
+    };
+  }
+
   // 1. Try atomic PostgreSQL RPC if deployed in Supabase
   try {
     const addressPayload = {
@@ -566,6 +602,10 @@ export async function validateAndCreateSupabaseOrder(
       liveShippingCfg && Array.isArray(liveShippingCfg.supportedPincodes)
         ? liveShippingCfg.supportedPincodes
         : fallbackSupportedPincodes;
+    const liveExpressPins =
+      liveShippingCfg && Array.isArray(liveShippingCfg.expressPincodes)
+        ? liveShippingCfg.expressPincodes
+        : [];
 
     if (!isValidPincode(pin)) {
       return { ok: false, error: 'Invalid PIN code. Please enter a valid 6-digit PIN code.' };
@@ -574,6 +614,15 @@ export async function validateAndCreateSupabaseOrder(
       return {
         ok: false,
         error: `Delivery is not available to PIN code ${pin}. Order rejected by shipping verification.`,
+      };
+    }
+    if (
+      order.shippingMethod === 'express' &&
+      (!liveShippingCfg?.expressAvailable || !liveExpressPins.includes(pin))
+    ) {
+      return {
+        ok: false,
+        error: `Express delivery is not available for PIN code ${pin}. Please choose Standard delivery.`,
       };
     }
 
@@ -656,6 +705,91 @@ export async function validateAndCreateSupabaseOrder(
     return { ok: true };
   } catch (err: any) {
     return { ok: false, error: err?.message || 'Backend order validation failed.' };
+  }
+}
+
+export async function submitVerifiedSupabaseReturnRequest(
+  orderId: string,
+  updatedOrder: Order,
+  actor?: SupabaseActorContext
+): Promise<{ ok: boolean; error?: string }> {
+  const client = getSupabaseClient();
+  if (!client) return { ok: true };
+
+  try {
+    const { data: row, error: fetchErr } = await client
+      .from('orders')
+      .select('*')
+      .eq('id', orderId)
+      .maybeSingle();
+
+    if (fetchErr || !row) {
+      return { ok: false, error: 'Order record not found on server.' };
+    }
+
+    const dbOrder = mapRowToOrder(row);
+    if (
+      actor &&
+      !actor.isAdmin &&
+      dbOrder.userId !== actor.userId &&
+      (!actor.email || dbOrder.customerEmail?.toLowerCase() !== actor.email.toLowerCase())
+    ) {
+      return { ok: false, error: 'Unauthorized: You do not have permission to request a return for this order.' };
+    }
+
+    const dbProducts = (await getSupabaseProducts()) || [];
+    const eligibility = evaluateReturnEligibility(dbOrder, dbProducts);
+    if (!eligibility.eligible) {
+      return { ok: false, error: eligibility.reason || 'Order is not eligible for return.' };
+    }
+
+    const ok = await updateSupabaseOrder(updatedOrder);
+    return ok ? { ok: true } : { ok: false, error: 'Failed to save return request to database.' };
+  } catch (err: any) {
+    return { ok: false, error: err?.message || 'Return validation failed.' };
+  }
+}
+
+export async function cancelVerifiedSupabaseOrder(
+  orderId: string,
+  updatedOrder: Order,
+  actor?: SupabaseActorContext
+): Promise<{ ok: boolean; error?: string }> {
+  const client = getSupabaseClient();
+  if (!client) return { ok: true };
+
+  try {
+    const { data: row, error: fetchErr } = await client
+      .from('orders')
+      .select('*')
+      .eq('id', orderId)
+      .maybeSingle();
+
+    if (fetchErr || !row) {
+      return { ok: false, error: 'Order not found on server.' };
+    }
+
+    const dbOrder = mapRowToOrder(row);
+    if (
+      actor &&
+      !actor.isAdmin &&
+      dbOrder.userId !== actor.userId &&
+      (!actor.email || dbOrder.customerEmail?.toLowerCase() !== actor.email.toLowerCase())
+    ) {
+      return { ok: false, error: 'Unauthorized: You do not have permission to cancel this order.' };
+    }
+
+    if (!canCancelOrder(dbOrder)) {
+      return {
+        ok: false,
+        error: 'Order cannot be cancelled because it has already been shipped or completed.',
+      };
+    }
+
+    const ok = await updateSupabaseOrder(updatedOrder);
+    return ok ? { ok: true } : { ok: false, error: 'Failed to persist cancellation to database.' };
+  } catch (err: any) {
+    return { ok: false, error: err?.message || 'Cancellation failed.' };
   }
 }
 

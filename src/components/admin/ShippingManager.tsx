@@ -55,6 +55,10 @@ const ShippingManager: React.FC = () => {
     shippingConfig.supportedPincodes || []
   );
   const [newPincodeInput, setNewPincodeInput] = useState('');
+  const [newPincodeCity, setNewPincodeCity] = useState('');
+  const [pincodeLocations, setPincodeLocations] = useState<Record<string, string>>(
+    shippingConfig.pincodeLocations || {}
+  );
   const [pincodeError, setPincodeError] = useState('');
   const [expressPincodes, setExpressPincodes] = useState<string[]>(
     shippingConfig.expressPincodes || []
@@ -80,6 +84,7 @@ const ShippingManager: React.FC = () => {
     setLocations(shippingConfig.serviceableLocations);
     setSupportedPincodes(shippingConfig.supportedPincodes || []);
     setExpressPincodes(shippingConfig.expressPincodes || []);
+    setPincodeLocations(shippingConfig.pincodeLocations || {});
     setPolicySummary(shippingConfig.policySummary);
   }, [shippingConfig]);
 
@@ -118,18 +123,47 @@ const ShippingManager: React.FC = () => {
     }
 
     if (validTokens.length > 0) {
+      const nextMap = { ...pincodeLocations };
+      const cityInput = newPincodeCity.trim();
+      for (const pin of validTokens) {
+        if (cityInput) {
+          nextMap[pin] = cityInput;
+        }
+      }
       const nextPins = Array.from(new Set([...supportedPincodes, ...validTokens]));
+      setPincodeLocations(nextMap);
       setSupportedPincodes(nextPins);
-      setLocations(deriveLocationsFromPincodes(nextPins, shippingConfig.pincodeLocations).map((g) => g.location));
+      setLocations(deriveLocationsFromPincodes(nextPins, nextMap).map((g) => g.location));
       setNewPincodeInput('');
+      setNewPincodeCity('');
     }
+  };
+
+  const handleUpdatePinCity = (pin: string, city: string) => {
+    const nextMap = { ...pincodeLocations };
+    if (city.trim()) {
+      nextMap[pin] = city.trim();
+    } else {
+      delete nextMap[pin];
+    }
+    setPincodeLocations(nextMap);
+    setLocations(deriveLocationsFromPincodes(supportedPincodes, nextMap).map((g) => g.location));
+  };
+
+  const handleTogglePinExpress = (pin: string) => {
+    setExpressPincodes((prev) =>
+      prev.includes(pin) ? prev.filter((p) => p !== pin) : [...prev, pin]
+    );
   };
 
   const handleRemovePincode = (pin: string) => {
     const nextPins = supportedPincodes.filter((p) => p !== pin);
+    const nextMap = { ...pincodeLocations };
+    delete nextMap[pin];
+    setPincodeLocations(nextMap);
     setSupportedPincodes(nextPins);
     setExpressPincodes((prev) => prev.filter((p) => p !== pin));
-    setLocations(deriveLocationsFromPincodes(nextPins, shippingConfig.pincodeLocations).map((g) => g.location));
+    setLocations(deriveLocationsFromPincodes(nextPins, nextMap).map((g) => g.location));
   };
 
   const handleAddExpressPincodes = () => {
@@ -151,7 +185,7 @@ const ShippingManager: React.FC = () => {
     const nextPins = Array.from(new Set([...supportedPincodes, ...validTokens]));
     setSupportedPincodes(nextPins);
     setExpressPincodes((prev) => Array.from(new Set([...prev, ...validTokens])));
-    setLocations(deriveLocationsFromPincodes(nextPins, shippingConfig.pincodeLocations).map((g) => g.location));
+    setLocations(deriveLocationsFromPincodes(nextPins, pincodeLocations).map((g) => g.location));
     setNewExpressPincodeInput('');
   };
 
@@ -172,9 +206,12 @@ const ShippingManager: React.FC = () => {
         expressAvailable,
         expressFee: Math.max(0, Number(expressFee) || 0),
         expressDeliveryDays: expressDeliveryDays.trim() || '1–2 business days',
-        serviceableLocations: locations,
+        serviceableLocations: deriveLocationsFromPincodes(supportedPincodes, pincodeLocations).map(
+          (g) => g.location
+        ),
         supportedPincodes,
         expressPincodes,
+        pincodeLocations,
         policySummary: policySummary.trim(),
       });
 
@@ -336,26 +373,34 @@ const ShippingManager: React.FC = () => {
                 </div>
               </div>
 
-              {/* Optional Express-specific PIN codes */}
+              {/* Explicit Express-specific PIN codes */}
               <div className="p-3.5 rounded-xl bg-gray-50 border border-gray-200 space-y-2">
                 <p className="text-xs font-semibold text-gray-700">
-                  Express-Eligible PIN Codes{' '}
+                  Express-Eligible PIN Codes ({expressPincodes.length}){' '}
                   <span className="font-normal text-gray-500">
-                    (leave empty to allow Express for all supported PIN codes)
+                    — Only these explicitly selected PIN codes offer Express delivery (Standard and Express eligibility are strictly separate).
                   </span>
                 </p>
-                {expressPincodes.length > 0 && (
+                {expressPincodes.length === 0 ? (
+                  <p className="text-xs text-amber-800">
+                    No Express PIN codes currently enabled. Customers will only see Standard delivery.
+                  </p>
+                ) : (
                   <div className="flex flex-wrap gap-1.5">
                     {expressPincodes.map((pin) => (
                       <span
                         key={pin}
-                        className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-amber-50 text-amber-900 border border-amber-200 font-mono text-xs"
+                        className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-amber-50 text-amber-900 border border-amber-200 text-xs"
                       >
-                        {pin}
+                        <span className="font-mono font-semibold">{pin}</span>
+                        <span className="text-[10px] text-amber-700">
+                          ({getPincodeLocationLabel(pin, pincodeLocations)})
+                        </span>
                         <button
                           type="button"
                           onClick={() => handleRemoveExpressPincode(pin)}
                           className="text-amber-700 hover:text-red-600"
+                          aria-label={`Remove Express eligibility for ${pin}`}
                         >
                           <X className="w-3 h-3" />
                         </button>
@@ -415,35 +460,59 @@ const ShippingManager: React.FC = () => {
             )}
           </div>
 
-          <div className="flex flex-wrap gap-1.5 max-h-40 overflow-y-auto p-2 bg-gray-50 rounded-xl border border-gray-200">
+          <div className="space-y-2 max-h-60 overflow-y-auto p-2.5 bg-gray-50 rounded-xl border border-gray-200">
             {supportedPincodes.length === 0 ? (
-              <span className="text-xs text-rose-600 p-1">
+              <span className="text-xs text-rose-600 p-1 block">
                 No supported PIN codes configured — all checkout orders will be blocked until you add at least one PIN code.
               </span>
             ) : (
-              supportedPincodes.map((pin) => (
-                <span
-                  key={pin}
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white text-gray-800 text-xs font-semibold border border-gray-300"
-                >
-                  <span className="font-mono">{pin}</span>
-                  <span className="text-[10px] font-normal text-gray-500">
-                    ({getPincodeLocationLabel(pin, shippingConfig.pincodeLocations)})
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => handleRemovePincode(pin)}
-                    className="text-gray-400 hover:text-red-600"
-                    aria-label={`Remove PIN ${pin}`}
+              supportedPincodes.map((pin) => {
+                const isExp = expressPincodes.includes(pin);
+                return (
+                  <div
+                    key={pin}
+                    className="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 rounded-lg bg-white border border-gray-200 text-xs"
                   >
-                    <X className="w-3.5 h-3.5" />
-                  </button>
-                </span>
-              ))
+                    <div className="flex items-center gap-2 flex-1 min-w-[180px]">
+                      <span className="font-mono font-bold text-gray-900">{pin}</span>
+                      <input
+                        type="text"
+                        value={pincodeLocations[pin] ?? getPincodeLocationLabel(pin, pincodeLocations)}
+                        onChange={(e) => handleUpdatePinCity(pin, e.target.value)}
+                        placeholder="City / Area name"
+                        className="flex-1 min-w-[110px] px-2 py-1 text-xs border border-gray-200 rounded bg-gray-50 focus:bg-white focus:border-green-500 outline-none"
+                        aria-label={`City name for PIN ${pin}`}
+                      />
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => handleTogglePinExpress(pin)}
+                        className={`px-2 py-0.5 rounded-full text-[11px] font-semibold border transition-colors ${
+                          isExp
+                            ? 'bg-amber-100 text-amber-900 border-amber-300'
+                            : 'bg-gray-100 text-gray-500 border-gray-200 hover:bg-gray-200'
+                        }`}
+                        title="Toggle Express delivery eligibility for this PIN"
+                      >
+                        {isExp ? 'Express Enabled' : 'Standard Only'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleRemovePincode(pin)}
+                        className="text-gray-400 hover:text-red-600 p-0.5"
+                        aria-label={`Remove PIN ${pin}`}
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                );
+              })
             )}
           </div>
 
-          <div className="flex flex-col sm:flex-row gap-2">
+          <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
             <input
               type="text"
               value={newPincodeInput}
@@ -457,13 +526,26 @@ const ShippingManager: React.FC = () => {
                   handleAddPincodes();
                 }
               }}
-              placeholder="Add 6-digit PIN codes (single or comma-separated, e.g. 560001, 400002)"
-              className="flex-1 px-3.5 py-2 bg-gray-50 border border-gray-200 rounded-xl text-sm outline-none focus:bg-white focus:ring-2 focus:ring-green-600"
+              placeholder="6-digit PIN(s) e.g. 570001"
+              className="sm:col-span-5 px-3.5 py-2 bg-gray-50 border border-gray-200 rounded-xl text-sm outline-none focus:bg-white focus:ring-2 focus:ring-green-600"
+            />
+            <input
+              type="text"
+              value={newPincodeCity}
+              onChange={(e) => setNewPincodeCity(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  handleAddPincodes();
+                }
+              }}
+              placeholder="City name (e.g. Mysuru)"
+              className="sm:col-span-4 px-3.5 py-2 bg-gray-50 border border-gray-200 rounded-xl text-sm outline-none focus:bg-white focus:ring-2 focus:ring-green-600"
             />
             <button
               type="button"
               onClick={handleAddPincodes}
-              className="inline-flex items-center justify-center gap-1 px-4 py-2 bg-green-700 hover:bg-green-800 text-white rounded-xl text-xs font-semibold transition-colors"
+              className="sm:col-span-3 inline-flex items-center justify-center gap-1 px-4 py-2 bg-green-700 hover:bg-green-800 text-white rounded-xl text-xs font-semibold transition-colors"
             >
               <Plus className="w-4 h-4" />
               Add PIN Code(s)

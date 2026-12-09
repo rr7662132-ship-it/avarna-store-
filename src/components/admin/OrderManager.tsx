@@ -686,6 +686,38 @@ const OrderDetail: React.FC<OrderDetailProps> = ({
               <span>Total Amount</span>
               <span>{formatPrice(order.total)}</span>
             </div>
+            {(order.refundStatus || order.refundReference || order.refundConfirmedAt) && (
+              <div className="pt-2 border-t border-gray-100 text-xs space-y-1">
+                <div className="flex justify-between text-gray-600">
+                  <span>Refund Status</span>
+                  <span
+                    className={`font-semibold capitalize ${
+                      order.refundStatus === 'completed' || order.paymentStatus === 'refunded'
+                        ? 'text-emerald-700'
+                        : order.refundStatus === 'initiated'
+                        ? 'text-amber-700'
+                        : 'text-gray-700'
+                    }`}
+                  >
+                    {order.refundStatus || (order.paymentStatus === 'refunded' ? 'completed' : 'none')}
+                  </span>
+                </div>
+                {order.refundReference && (
+                  <div className="flex justify-between text-gray-600">
+                    <span>Refund Reference</span>
+                    <span className="font-mono font-medium text-gray-900">{order.refundReference}</span>
+                  </div>
+                )}
+                {order.refundConfirmedAt && (
+                  <div className="flex justify-between text-gray-600">
+                    <span>Refund Confirmed</span>
+                    <span className="text-emerald-700 font-medium">
+                      {formatDateTime(order.refundConfirmedAt)}
+                    </span>
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         </div>
       </div>

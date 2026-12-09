@@ -2,6 +2,7 @@ import React, { createContext, useContext, useState, useEffect, useCallback } fr
 import { DeliveryMethod, ShippingConfig } from '../types';
 import { loadFromStorage, saveToStorage, STORAGE_KEYS } from '../utils/storage';
 import {
+  deriveExpressLocationsFromPincodes,
   deriveLocationsFromPincodes,
   evaluatePincodeDelivery,
   PincodeCheckResult,
@@ -51,7 +52,16 @@ export const DEFAULT_SHIPPING_CONFIG: ShippingConfig = {
     '302001',
     '226001',
   ],
-  expressPincodes: [],
+  expressPincodes: [
+    '400001',
+    '400050',
+    '110001',
+    '560001',
+    '560034',
+    '500001',
+    '600001',
+    '411001',
+  ],
   pincodeLocations: {},
   policySummary:
     'Live plants are shipped in custom-engineered ventilated eco-boxes with coco-husk moisture wraps on Mondays through Fridays to avoid weekend transit delays.',
@@ -84,6 +94,7 @@ function mergeWithDefaults(partial?: Partial<ShippingConfig> | null): ShippingCo
 interface ShippingContextValue {
   shippingConfig: ShippingConfig;
   activeLocationGroups: ServiceLocationGroup[];
+  expressLocationGroups: ServiceLocationGroup[];
   cloudSynced: boolean;
   loading: boolean;
   calculateShippingFee: (subtotal: number, method?: DeliveryMethod) => number;
@@ -229,11 +240,18 @@ export const ShippingProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     shippingConfig.pincodeLocations
   );
 
+  const expressLocationGroups = deriveExpressLocationsFromPincodes(
+    shippingConfig.expressPincodes || [],
+    shippingConfig.supportedPincodes,
+    shippingConfig.pincodeLocations
+  );
+
   return (
     <ShippingContext.Provider
       value={{
         shippingConfig,
         activeLocationGroups,
+        expressLocationGroups,
         cloudSynced,
         loading,
         calculateShippingFee,

@@ -21,7 +21,7 @@ import { formatPrice, formatDate, getStatusColor, getStatusLabel } from '../util
 import { formatEstimatedDeliveryWindow } from '../utils/shipping';
 
 const ShippingPage: React.FC = () => {
-  const { shippingConfig, activeLocationGroups } = useShipping();
+  const { shippingConfig, activeLocationGroups, expressLocationGroups } = useShipping();
   const { orders, refreshOrders } = useOrders();
   const { isAuthenticated } = useAuth();
 
@@ -151,20 +151,50 @@ const ShippingPage: React.FC = () => {
               )}
 
               {shippingConfig.supportedPincodes && shippingConfig.supportedPincodes.length > 0 && (
-                <div className="mt-4 pt-4 border-t border-gray-100">
-                  <p className="text-xs font-semibold text-gray-700 mb-2">
-                    Supported PIN Codes ({shippingConfig.supportedPincodes.length}):
-                  </p>
-                  <div className="flex flex-wrap gap-1.5">
-                    {shippingConfig.supportedPincodes.map((pin) => (
-                      <span
-                        key={pin}
-                        className="font-mono text-[11px] px-2 py-0.5 rounded bg-gray-100 text-gray-700"
-                      >
-                        {pin}
-                      </span>
-                    ))}
+                <div className="mt-4 pt-4 border-t border-gray-100 space-y-3">
+                  <div>
+                    <p className="text-xs font-semibold text-gray-700 mb-2">
+                      Supported Standard PIN Codes ({shippingConfig.supportedPincodes.length}):
+                    </p>
+                    <div className="flex flex-wrap gap-1.5">
+                      {shippingConfig.supportedPincodes.map((pin) => (
+                        <span
+                          key={pin}
+                          className="font-mono text-[11px] px-2 py-0.5 rounded bg-gray-100 text-gray-700"
+                        >
+                          {pin}
+                        </span>
+                      ))}
+                    </div>
                   </div>
+
+                  {shippingConfig.expressAvailable && (
+                    <div>
+                      <p className="text-xs font-semibold text-amber-800 mb-1.5 flex items-center gap-1">
+                        <Zap className="w-3.5 h-3.5 text-amber-500" />
+                        Express Delivery Eligible Locations ({expressLocationGroups.reduce((acc, g) => acc + g.pincodes.length, 0)} PIN codes):
+                      </p>
+                      {expressLocationGroups.length === 0 ? (
+                        <p className="text-xs text-gray-500">
+                          Express delivery is currently not assigned to any PIN codes (Standard delivery available).
+                        </p>
+                      ) : (
+                        <div className="flex flex-wrap gap-1.5">
+                          {expressLocationGroups.map((group) => (
+                            <span
+                              key={`exp-${group.location}`}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-amber-50 text-amber-900 text-[11px] font-medium border border-amber-200"
+                            >
+                              <span>{group.location}</span>
+                              <span className="font-mono text-[10px] text-amber-700">
+                                ({group.pincodes.join(', ')})
+                              </span>
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </div>
               )}
             </div>

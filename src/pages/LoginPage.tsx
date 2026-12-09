@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { useAuth } from '../contexts/AuthContext';
-import { Link, useNavigate, useLocation } from 'react-router-dom';
+import { useNavigate, useLocation, useSearchParams, Link } from 'react-router-dom';
 import Layout from '../components/layout/Layout';
 import { Mail, Lock, Eye, EyeOff, Leaf, LogIn } from 'lucide-react';
 
@@ -9,7 +9,12 @@ const LoginPage: React.FC = () => {
   const navigate = useNavigate();
   const location = useLocation();
 
-  const from = (location.state as { from?: { pathname: string } })?.from?.pathname || '/';
+  const [searchParams] = useSearchParams();
+  const redirectParam = searchParams.get('redirect');
+  const from =
+    (redirectParam && redirectParam.startsWith('/') ? redirectParam : null) ||
+    (location.state as { from?: { pathname: string } })?.from?.pathname ||
+    '/';
 
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -20,13 +25,13 @@ const LoginPage: React.FC = () => {
 
   useEffect(() => {
     if (user) {
-      if (isAdmin || user.role === 'admin' || user.email.toLowerCase() === 'admin@avarna.com') {
+      if (isAdmin) {
         navigate('/admin', { replace: true });
       } else {
-        navigate('/', { replace: true });
+        navigate(from === '/login' ? '/' : from, { replace: true });
       }
     }
-  }, [user, isAdmin, navigate]);
+  }, [user, isAdmin, from, navigate]);
 
   const validateForm = (): boolean => {
     if (!email.trim()) {
@@ -53,13 +58,7 @@ const LoginPage: React.FC = () => {
     setLoading(true);
     try {
       const success = await login(email, password);
-      if (success) {
-        if (email.trim().toLowerCase() === 'admin@avarna.com') {
-          navigate('/admin', { replace: true });
-        } else {
-          navigate(from === '/login' ? '/' : from, { replace: true });
-        }
-      } else {
+      if (!success) {
         setError('Invalid email or password. Please try again.');
       }
     } catch {

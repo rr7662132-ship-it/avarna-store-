@@ -131,6 +131,14 @@ DECLARE
   v_in_stock BOOLEAN;
   v_prod_name TEXT;
 BEGIN
+  IF p_payment_method IS NULL OR LOWER(TRIM(p_payment_method)) <> 'cod' THEN
+    RAISE EXCEPTION 'Only Cash on Delivery is currently enabled until online payment gateway integration is completed.';
+  END IF;
+
+  IF LOWER(TRIM(COALESCE(p_payment_status, 'pending'))) IN ('completed', 'paid') AND LOWER(TRIM(p_payment_method)) <> 'cod' THEN
+    RAISE EXCEPTION 'Unverified online payment cannot be marked as paid.';
+  END IF;
+
   v_pincode := COALESCE(TRIM(p_shipping_address->>'pincode'), '');
   IF v_pincode !~ '^[1-9][0-9]{5}$' THEN
     RAISE EXCEPTION 'Invalid PIN code. Please enter a valid 6-digit PIN code.';

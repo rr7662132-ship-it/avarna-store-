@@ -20,7 +20,7 @@ import { useOrders } from '../contexts/OrderContext';
 import { useProducts } from '../contexts/ProductContext';
 import { Order, ReturnRequestStatus } from '../types';
 import { formatPrice, formatDate } from '../utils/format';
-import { evaluateReturnEligibility } from '../utils/returns';
+import { evaluateReturnEligibility, isOrderOwnedByUser } from '../utils/returns';
 
 const RETURN_REASONS = [
   'Plant arrived damaged in transit',
@@ -77,16 +77,11 @@ const ReturnsPage: React.FC = () => {
     }
   }, [trackedReturnId, orders.length]);
 
-  // Orders belonging to logged-in user (or all for admin)
+  // Orders strictly belonging to logged-in user (or all for admin)
   const customerOrders = useMemo(() => {
     const filtered = isAdmin
       ? orders
-      : orders.filter(
-          (o) =>
-            !o.userId ||
-            o.userId === user?.id ||
-            (o.customerEmail && o.customerEmail === user?.email)
-        );
+      : orders.filter((o) => isOrderOwnedByUser(o, user));
     return [...filtered].sort(
       (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
     );
@@ -362,6 +357,32 @@ const ReturnsPage: React.FC = () => {
                             Max Refundable: {formatPrice(selectedEligibility.refundableAmount)}
                           </span>
                         </div>
+                        <div className="flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-forest-800 font-medium">
+                          {selectedEligibility.hasLivePlants && selectedEligibility.livePlantDeadline && (
+                            <span>
+                              Live plant return deadline:{' '}
+                              {new Date(selectedEligibility.livePlantDeadline).toLocaleString('en-IN', {
+                                day: 'numeric',
+                                month: 'short',
+                                year: 'numeric',
+                                hour: '2-digit',
+                                minute: '2-digit',
+                              })}
+                            </span>
+                          )}
+                          {selectedEligibility.hasAccessories && selectedEligibility.accessoryDeadline && (
+                            <span>
+                              Accessory return deadline:{' '}
+                              {new Date(selectedEligibility.accessoryDeadline).toLocaleString('en-IN', {
+                                day: 'numeric',
+                                month: 'short',
+                                year: 'numeric',
+                                hour: '2-digit',
+                                minute: '2-digit',
+                              })}
+                            </span>
+                          )}
+                        </div>
                         {selectedEligibility.hasLivePlants && !selectedEligibility.livePlantsWithinWindow && (
                           <p className="text-amber-800 font-medium">
                             Note: The 48-hour return window for live plants in this order has expired; only pots/accessories (7-day window) remain eligible.
@@ -553,9 +574,19 @@ const ReturnsPage: React.FC = () => {
                             </div>
                           )}
 
-                          {req.refundReference && (
-                            <div className="text-xs text-emerald-800 font-medium">
-                              Refund Reference: <span className="font-mono">{req.refundReference}</span>
+                          {(req.refundReference || req.refundConfirmedAt) && (
+                            <div className="text-xs text-emerald-800 font-medium flex flex-wrap gap-x-4 gap-y-1">
+                              {req.refundReference && (
+                                <span>
+                                  Refund Reference:{' '}
+                                  <span className="font-mono">{req.refundReference}</span>
+                                </span>
+                              )}
+                              {req.refundConfirmedAt && (
+                                <span>
+                                  Confirmed on {formatDate(req.refundConfirmedAt)}
+                                </span>
+                              )}
                             </div>
                           )}
                         </div>

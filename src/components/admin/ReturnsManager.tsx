@@ -15,7 +15,7 @@ import { useOrders } from '../../contexts/OrderContext';
 import { useToast } from '../common/Toast';
 import { ReturnRequestStatus } from '../../types';
 import { formatPrice, formatDate } from '../../utils/format';
-import { isUnpaidCodOrder } from '../../utils/returns';
+import { isRefundCompleted, isUnpaidCodOrder } from '../../utils/returns';
 
 const statusBadgeMap: Record<ReturnRequestStatus, { label: string; className: string }> = {
   pending: { label: 'Pending Review', className: 'bg-amber-100 text-amber-800' },
@@ -251,7 +251,8 @@ const ReturnsManager: React.FC = () => {
             const req = order.returnRequest!;
             const badge = statusBadgeMap[req.status];
             const isBusy = processingId === order.id;
-            const unpaidCod = isUnpaidCodOrder(order);
+            const refundDone = isRefundCompleted(order);
+            const unpaidCod = !refundDone && order.paymentStatus !== 'refund_initiated' && isUnpaidCodOrder(order);
             const isDamagedReason =
               req.reason.toLowerCase().includes('damaged') ||
               req.reason.toLowerCase().includes('rot') ||
@@ -429,7 +430,7 @@ const ReturnsManager: React.FC = () => {
                       </>
                     )}
 
-                    {(req.status === 'pending' || req.status === 'approved') && !unpaidCod && (
+                    {(req.status === 'pending' || req.status === 'approved') && !unpaidCod && !refundDone && (
                       <button
                         type="button"
                         disabled={isBusy}
@@ -441,7 +442,7 @@ const ReturnsManager: React.FC = () => {
                       </button>
                     )}
 
-                    {(req.status === 'refund-initiated' || req.status === 'approved') && !unpaidCod && (
+                    {(req.status === 'refund-initiated' || req.status === 'approved') && !unpaidCod && !refundDone && (
                       <button
                         type="button"
                         disabled={isBusy}
@@ -458,12 +459,19 @@ const ReturnsManager: React.FC = () => {
                       </button>
                     )}
 
-                    {req.status === 'refunded' && (
-                      <span className="text-xs font-semibold text-emerald-700 flex items-center gap-1">
-                        <CheckCircle2 className="w-4 h-4" />
-                        Refund Completed (Payment status: {order.paymentStatus}
-                        {req.refundReference ? ` • Ref: ${req.refundReference}` : ''})
-                      </span>
+                    {(req.status === 'refunded' || refundDone) && (
+                      <div className="w-full p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-900 flex flex-wrap items-center justify-between gap-2">
+                        <span className="font-semibold text-emerald-800 flex items-center gap-1.5">
+                          <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+                          Refund Completed ({formatPrice(req.refundAmount)}) • Payment Status: Refunded
+                        </span>
+                        <span className="text-emerald-700">
+                          {req.refundReference ? `Ref: ${req.refundReference} • ` : ''}
+                          {req.refundConfirmedAt
+                            ? `Confirmed on ${formatDate(req.refundConfirmedAt)}`
+                            : `Updated ${formatDate(req.updatedAt)}`}
+                        </span>
+                      </div>
                     )}
 
                     {req.status === 'rejected' && (

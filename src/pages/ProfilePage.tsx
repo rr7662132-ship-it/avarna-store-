@@ -2,26 +2,29 @@ import React, { useState, useEffect, useCallback } from 'react';
 import { useAuth } from '../contexts/AuthContext';
 import { Link, useNavigate } from 'react-router-dom';
 import Layout from '../components/layout/Layout';
+import { getUserScopedKey, STORAGE_KEYS } from '../utils/storage';
+import { getPincodeValidationError, normalizePincode } from '../utils/shipping';
 import {
   User, Mail, Phone, MapPin, Edit3, Trash2, Star, Plus,
   Package, Heart, LogOut, Save, X, Check, ChevronRight
 } from 'lucide-react';
 
-interface Address {
+interface SavedProfileAddress {
   id: string;
+  userId?: string;
   name: string;
   phone: string;
-  line1: string;
-  line2: string;
+  line1?: string;
+  addressLine1?: string;
+  line2?: string;
+  addressLine2?: string;
   city: string;
   state: string;
   pincode: string;
   isDefault: boolean;
 }
 
-const ADDRESSES_KEY = 'avarna_addresses';
-
-const emptyAddress: Omit<Address, 'id' | 'isDefault'> = {
+const emptyAddress = {
   name: '', phone: '', line1: '', line2: '', city: '', state: '', pincode: '',
 };
 
@@ -33,30 +36,43 @@ const ProfilePage: React.FC = () => {
   const [isEditing, setIsEditing] = useState(false);
   const [editForm, setEditForm] = useState({ name: '', email: '', phone: '' });
 
-  // Address state
-  const [addresses, setAddresses] = useState<Address[]>([]);
+  // Address state strictly scoped per user ID
+  const addressesStorageKey = getUserScopedKey(STORAGE_KEYS.ADDRESSES, user?.id);
+  const [addresses, setAddresses] = useState<SavedProfileAddress[]>([]);
   const [showAddressForm, setShowAddressForm] = useState(false);
   const [editingAddressId, setEditingAddressId] = useState<string | null>(null);
   const [addressForm, setAddressForm] = useState(emptyAddress);
   const [addressErrors, setAddressErrors] = useState<Record<string, string>>({});
 
-  // Load addresses from localStorage
+  // Load addresses strictly for the signed-in user
   useEffect(() => {
+    if (!user?.id) {
+      setAddresses([]);
+      return;
+    }
     try {
-      const stored = localStorage.getItem(ADDRESSES_KEY);
+      const stored = localStorage.getItem(addressesStorageKey);
       if (stored) {
-        setAddresses(JSON.parse(stored));
+        const parsed = JSON.parse(stored) as SavedProfileAddress[];
+        setAddresses(parsed.filter((a) => !a.userId || a.userId === user.id));
+      } else {
+        setAddresses([]);
       }
     } catch {
-      // Ignore parse errors
+      setAddresses([]);
     }
-  }, []);
+  }, [user?.id, addressesStorageKey]);
 
-  // Save addresses to localStorage
-  const saveAddresses = useCallback((newAddresses: Address[]) => {
-    setAddresses(newAddresses);
-    localStorage.setItem(ADDRESSES_KEY, JSON.stringify(newAddresses));
-  }, []);
+  // Save addresses to user-scoped localStorage (never touches historical Order snapshots)
+  const saveAddresses = useCallback(
+    (newAddresses: SavedProfileAddress[]) => {
+      setAddresses(newAddresses);
+      if (user?.id) {
+        localStorage.setItem(addressesStorageKey, JSON.stringify(newAddresses));
+      }
+    },
+    [user?.id, addressesStorageKey]
+  );
 
   // Redirect if not logged in
   useEffect(() => {
@@ -96,25 +112,43 @@ const ProfilePage: React.FC = () => {
     const errs: Record<string, string> = {};
     if (!addressForm.name.trim()) errs.name = 'Name is required';
     if (!addressForm.phone.trim()) errs.phone = 'Phone is required';
+    else if (!/^\d{10}$/.test(addressForm.phone.trim())) errs.phone = 'Enter valid 10-digit phone';
     if (!addressForm.line1.trim()) errs.line1 = 'Address line 1 is required';
     if (!addressForm.city.trim()) errs.city = 'City is required';
     if (!addressForm.state.trim()) errs.state = 'State is required';
-    if (!addressForm.pincode.trim()) errs.pincode = 'Pincode is required';
+    const cleanPin = normalizePincode(addressForm.pincode);
+    const pinErr = getPincodeValidationError(cleanPin);
+    if (!cleanPin) errs.pincode = 'Pincode is required';
+    else if (pinErr) errs.pincode = pinErr;
     setAddressErrors(errs);
     return Object.keys(errs).length === 0;
   };
 
   const handleSaveAddress = () => {
-    if (!validateAddress()) return;
+    if (!validateAddress() || !user) return;
+    const cleanPin = normalizePincode(addressForm.pincode);
 
     if (editingAddressId) {
       const updated = addresses.map((a) =>
-        a.id === editingAddressId ? { ...a, ...addressForm } : a
+        a.id === editingAddressId
+          ? {
+              ...a,
+              ...addressForm,
+              userId: user.id,
+              addressLine1: addressForm.line1.trim(),
+              addressLine2: addressForm.line2.trim(),
+              pincode: cleanPin,
+            }
+          : a
       );
       saveAddresses(updated);
     } else {
-      const newAddr: Address = {
+      const newAddr: SavedProfileAddress = {
         ...addressForm,
+        userId: user.id,
+        addressLine1: addressForm.line1.trim(),
+        addressLine2: addressForm.line2.trim(),
+        pincode: cleanPin,
         id: Date.now().toString(),
         isDefault: addresses.length === 0,
       };
@@ -127,10 +161,15 @@ const ProfilePage: React.FC = () => {
     setAddressErrors({});
   };
 
-  const handleEditAddress = (addr: Address) => {
+  const handleEditAddress = (addr: SavedProfileAddress) => {
     setAddressForm({
-      name: addr.name, phone: addr.phone, line1: addr.line1,
-      line2: addr.line2, city: addr.city, state: addr.state, pincode: addr.pincode,
+      name: addr.name,
+      phone: addr.phone,
+      line1: addr.addressLine1 || addr.line1 || '',
+      line2: addr.addressLine2 || addr.line2 || '',
+      city: addr.city,
+      state: addr.state,
+      pincode: addr.pincode,
     });
     setEditingAddressId(addr.id);
     setShowAddressForm(true);
@@ -412,8 +451,10 @@ const ProfilePage: React.FC = () => {
                               </span>
                             )}
                           </div>
-                          <p className="text-sm text-gray-600">{addr.line1}</p>
-                          {addr.line2 && <p className="text-sm text-gray-600">{addr.line2}</p>}
+                          <p className="text-sm text-gray-600">{addr.addressLine1 || addr.line1}</p>
+                          {(addr.addressLine2 || addr.line2) && (
+                            <p className="text-sm text-gray-600">{addr.addressLine2 || addr.line2}</p>
+                          )}
                           <p className="text-sm text-gray-600">
                             {addr.city}, {addr.state} - {addr.pincode}
                           </p>

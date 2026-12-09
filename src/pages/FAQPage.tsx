@@ -4,6 +4,8 @@ import { HelpCircle, Search, ChevronDown, ChevronUp, ArrowRight } from 'lucide-r
 import Layout from '../components/layout/Layout';
 import { useShipping } from '../contexts/ShippingContext';
 import { formatPrice } from '../utils/format';
+import { formatEstimatedDeliveryWindow } from '../utils/shipping';
+import { ONLINE_PAYMENTS_ENABLED } from '../utils/payment';
 
 type FaqCategory = 'All' | 'Orders' | 'Payments' | 'Delivery' | 'Plant Care' | 'Returns & Refunds';
 
@@ -24,17 +26,52 @@ const CATEGORIES: FaqCategory[] = [
 ];
 
 const FAQPage: React.FC = () => {
-  const { shippingConfig } = useShipping();
+  const { shippingConfig, activeLocationGroups, expressLocationGroups } = useShipping();
   const [selectedCategory, setSelectedCategory] = useState<FaqCategory>('All');
   const [searchQuery, setSearchQuery] = useState('');
   const [openId, setOpenId] = useState<string | null>('order-1');
 
   const faqItems: FaqItem[] = useMemo(() => {
-    const shippingSummary = shippingConfig.freeShippingEnabled
-      ? `Standard shipping is ${formatPrice(
-          shippingConfig.standardFee
-        )}, and orders of ${formatPrice(shippingConfig.freeShippingThreshold)} or more qualify for FREE shipping.`
-      : `Standard shipping is a flat ${formatPrice(shippingConfig.standardFee)} across all orders.`;
+    const standardFeeText =
+      shippingConfig.standardFee === 0 ? 'FREE' : formatPrice(shippingConfig.standardFee);
+    const freeShippingSummary = shippingConfig.freeShippingEnabled
+      ? `Standard delivery is ${standardFeeText}, and orders of ${formatPrice(
+          shippingConfig.freeShippingThreshold
+        )} or more qualify for FREE standard delivery.`
+      : `Standard delivery is a flat ${standardFeeText} across all eligible orders.`;
+
+    const expressFeeText = shippingConfig.expressAvailable
+      ? `Express delivery is available for eligible PIN codes at ${formatPrice(
+          shippingConfig.expressFee
+        )} (${shippingConfig.expressDeliveryDays}).`
+      : 'Express delivery is currently unavailable; Standard delivery is available across serviceable PIN codes.';
+
+    const expressLocationsList =
+      expressLocationGroups.length > 0
+        ? expressLocationGroups
+            .map((g) => `${g.location} (${g.pincodes.join(', ')})`)
+            .join('; ')
+        : '';
+
+    const expressEligibilitySummary = !shippingConfig.expressAvailable
+      ? 'Express delivery is currently turned off by the store.'
+      : expressLocationsList
+      ? `Express delivery is strictly eligible for these PIN codes: ${expressLocationsList}. Orders outside these Express PIN codes will use Standard delivery.`
+      : 'Express delivery is not currently assigned to any PIN codes. Standard delivery applies to all supported PIN codes.';
+
+    const standardEstimateWindow = formatEstimatedDeliveryWindow(
+      shippingConfig.estimatedDeliveryDays
+    );
+    const expressEstimateWindow = formatEstimatedDeliveryWindow(
+      shippingConfig.expressDeliveryDays
+    );
+
+    const standardLocationsList =
+      activeLocationGroups.length > 0
+        ? activeLocationGroups
+            .map((g) => `${g.location} (${g.pincodes.join(', ')})`)
+            .join('; ')
+        : 'No serviceable PIN codes are currently configured.';
 
     return [
       {
@@ -42,46 +79,58 @@ const FAQPage: React.FC = () => {
         category: 'Orders',
         question: 'How do I place an order on AVARNA Plant Store?',
         answer:
-          'Browse any plant in Shop or click a plant card to inspect its details, add your chosen quantity to Cart, sign in, select or enter your delivery address, choose a payment method, and confirm your order. You will immediately receive an Order ID that can be tracked in My Orders.',
+          'Browse any plant in Shop or click a plant card to inspect availability and details, add your chosen quantity (up to live available stock) to Cart, sign in, select or enter a supported 6-digit PIN delivery address, choose Standard or Express delivery (based on your PIN code), select an available payment method, and confirm your order.',
       },
       {
         id: 'order-2',
         category: 'Orders',
         question: 'Where can I view and track my placed orders?',
         answer:
-          'Open My Orders from your account menu (or visit /orders). You can also look up live fulfillment status using your Order ID on our Shipping Information page.',
+          'Open My Orders from your account menu (or visit /orders). You can also look up live fulfillment progress using your Order ID on our Shipping Information page.',
+      },
+      {
+        id: 'order-3',
+        category: 'Orders',
+        question: 'Can I cancel my order?',
+        answer:
+          'Yes, you can cancel your order from My Orders (using the Cancel Order button) before it is shipped — specifically while the order status is Pending, Confirmed, or Processing. You will be asked to choose a reason and confirm cancellation. Cancelled order stock is automatically restored, and eligible prepaid orders have a refund initiated.',
       },
       {
         id: 'payment-1',
         category: 'Payments',
         question: 'What payment methods are accepted?',
-        answer:
-          'We support Cash on Delivery (COD), UPI (Google Pay, PhonePe, Paytm), and Credit/Debit Cards at checkout. A 5% GST applies to order totals.',
+        answer: ONLINE_PAYMENTS_ENABLED
+          ? 'We accept Cash on Delivery (COD), UPI, and Credit/Debit Cards at checkout. A 5% GST applies to order subtotals.'
+          : 'Cash on Delivery (COD) is currently enabled and accepted at checkout. Online payment options — UPI (Google Pay, PhonePe, Paytm) and Credit/Debit Cards — are labeled "Coming Soon" and disabled until payment gateway integration is completed. A 5% GST applies to order subtotals.',
       },
       {
         id: 'payment-2',
         category: 'Payments',
         question: 'Why does Cash on Delivery show Payment Status as Pending?',
         answer:
-          'For Cash on Delivery orders, payment status stays Pending until cash is collected at delivery and confirmed by our team. Online UPI and Card orders are recorded as Completed immediately upon checkout.',
+          'For Cash on Delivery orders, payment status stays Pending until cash is collected upon delivery and confirmed by our store team. Orders are never marked Paid without confirmed payment collection.',
       },
       {
         id: 'delivery-1',
         category: 'Delivery',
-        question: 'How much are the shipping charges?',
-        answer: `${shippingSummary} Shipping charges update dynamically inside your Cart and Checkout summary before you place an order.`,
+        question: 'What are the standard and express shipping charges and free delivery minimum?',
+        answer: `${freeShippingSummary} ${expressFeeText} Charges update automatically at Checkout when you select Standard or Express delivery.`,
       },
       {
         id: 'delivery-2',
         category: 'Delivery',
-        question: 'How long does delivery take and how are live plants packed?',
-        answer: `Estimated standard delivery time is ${shippingConfig.estimatedDeliveryDays}. ${shippingConfig.policySummary}`,
+        question: 'What are the estimated delivery dates and express PIN code eligibility rules?',
+        answer: `Estimated Standard delivery (${shippingConfig.estimatedDeliveryDays}) if ordered today: ${standardEstimateWindow}. ${
+          shippingConfig.expressAvailable
+            ? `Estimated Express delivery (${shippingConfig.expressDeliveryDays}) if ordered today: ${expressEstimateWindow}. `
+            : ''
+        }${expressEligibilitySummary}`,
       },
       {
         id: 'delivery-3',
         category: 'Delivery',
-        question: 'Which locations do you deliver to?',
-        answer: `We currently deliver across: ${shippingConfig.serviceableLocations.join(', ')}.`,
+        question: 'Which locations and PIN codes do you deliver to?',
+        answer: `Our active Standard delivery locations and supported 6-digit PIN codes are: ${standardLocationsList}. You can verify any 6-digit PIN code anytime using the checker on the Shipping Information or Checkout pages. ${shippingConfig.policySummary}`,
       },
       {
         id: 'care-1',
@@ -100,19 +149,61 @@ const FAQPage: React.FC = () => {
       {
         id: 'return-1',
         category: 'Returns & Refunds',
-        question: 'When can I request a return or refund?',
+        question: 'What should I do if my plant arrives damaged?',
         answer:
-          'If a live plant arrives damaged, wilted beyond recovery, or wrong, raise a request within 48 hours of delivery. Pots, planters, and accessories can be returned within 7 days of delivery if defective or damaged.',
+          'If a live plant arrives damaged, unhealthy, or mismatched, first ensure your order status is marked Delivered. Within 48 hours of the delivery timestamp, open My Orders or the Returns & Refunds Center, select the delivered order, choose "Plant arrived damaged in transit" (or the matching issue), add details, and submit your return request.',
       },
       {
         id: 'return-2',
         category: 'Returns & Refunds',
-        question: 'How do I submit and track a Return & Refund request?',
+        question: 'How can I request a return?',
         answer:
-          'Visit our Returns & Refunds page (/returns) or click "Request Return / Refund" on any order in My Orders. Once submitted, you can track whether our Admin team has Approved, Rejected, or Processed your Refund in real time.',
+          'Once your order is Delivered and within the active return window, click "Request Return / Refund" from My Orders (or visit /returns), choose your order, pick the return reason, and submit. Duplicate return requests for the same delivered order/item quantity are blocked automatically.',
+      },
+      {
+        id: 'return-3',
+        category: 'Returns & Refunds',
+        question: 'What is the return eligibility period?',
+        answer:
+          'Return eligibility is calculated from the actual delivery timestamp (not the order placement date): live plants can be requested within 48 hours of delivery, and pots/accessories can be requested within 7 days of delivery. Your exact deadline is shown on eligible orders, and requests automatically lock once the deadline expires.',
+      },
+      {
+        id: 'return-4',
+        category: 'Returns & Refunds',
+        question: 'How can I request a refund?',
+        answer:
+          'For paid delivered orders within the return window, select "Return Item & Full Refund" or "Refund Only (Damaged / Missing Item)" in the Returns & Refunds Center (/returns). Refunds are also initiated automatically when you cancel an eligible prepaid order before shipping.',
+      },
+      {
+        id: 'return-5',
+        category: 'Returns & Refunds',
+        question: 'How long does a refund take?',
+        answer:
+          'Once our Admin team approves your return/refund request (or after an eligible prepaid order cancellation), your refund is marked as Initiated first and is marked Completed only after the actual refund payout is confirmed and recorded with your confirmation details.',
+      },
+      {
+        id: 'return-6',
+        category: 'Returns & Refunds',
+        question: 'How can I track my return or refund?',
+        answer:
+          'Click the "Track Return" button directly in My Orders, or open the Returns & Refunds Center (/returns). Your Return History displays live status badges (Pending Review, Approved, Refund Initiated, Refund Completed, or Rejected) along with admin notes and refund references.',
+      },
+      {
+        id: 'return-7',
+        category: 'Returns & Refunds',
+        question: 'What happens if my return request is rejected?',
+        answer:
+          'If our team rejects a return request, the specific rejection reason entered by the Admin is displayed directly inside your Order details card and in your Return History on /returns so you know why it was declined.',
+      },
+      {
+        id: 'return-8',
+        category: 'Returns & Refunds',
+        question: 'Can I receive a refund for a COD order?',
+        answer:
+          'Monetary refunds are blocked for unpaid Cash on Delivery orders (where payment status is still Pending). If your COD order has already been delivered and payment has been confirmed as Paid/Completed by our team, it becomes eligible for return and refund within the return window.',
       },
     ];
-  }, [shippingConfig]);
+  }, [shippingConfig, activeLocationGroups, expressLocationGroups]);
 
   const filteredFaqs = useMemo(() => {
     const q = searchQuery.toLowerCase().trim();

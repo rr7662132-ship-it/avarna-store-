@@ -1,10 +1,26 @@
-import { Order, OrderItem, Product } from '../types';
+import { Order, OrderItem, Product, User } from '../types';
 
 export const LIVE_PLANT_WINDOW_HOURS = 48;
 export const ACCESSORY_WINDOW_DAYS = 7;
 
 const LIVE_PLANT_WINDOW_MS = LIVE_PLANT_WINDOW_HOURS * 60 * 60 * 1000;
 const ACCESSORY_WINDOW_MS = ACCESSORY_WINDOW_DAYS * 24 * 60 * 60 * 1000;
+
+/**
+ * Verify whether an order strictly belongs to a given user.
+ */
+export function isOrderOwnedByUser(order: Order, user?: User | null): boolean {
+  if (!user || !user.id) return false;
+  if (order.userId && order.userId === user.id) return true;
+  if (
+    order.customerEmail &&
+    user.email &&
+    order.customerEmail.trim().toLowerCase() === user.email.trim().toLowerCase()
+  ) {
+    return true;
+  }
+  return false;
+}
 
 /**
  * Determine whether an ordered item belongs to accessories/pots (7-day return window)
@@ -31,11 +47,24 @@ export function isAccessoryOrderItem(item: OrderItem, products: Product[] = []):
 }
 
 /**
- * True if an order used Cash on Delivery and has NOT yet been marked paid/completed.
+ * True ONLY if an order used Cash on Delivery and payment has NOT yet been collected.
+ * Orders already marked paid, refund_initiated, or refunded are NOT considered unpaid COD.
  */
 export function isUnpaidCodOrder(order: Order): boolean {
   if (order.paymentMethod?.toLowerCase() !== 'cod') return false;
-  return order.paymentStatus !== 'completed' && order.paymentStatus !== 'paid';
+  return order.paymentStatus === 'pending' || order.paymentStatus === 'failed' || !order.paymentStatus;
+}
+
+/**
+ * True when an order or its return request has already completed its refund payout.
+ */
+export function isRefundCompleted(order: Order): boolean {
+  return (
+    order.paymentStatus === 'refunded' ||
+    order.refundStatus === 'completed' ||
+    order.returnRequest?.status === 'refunded' ||
+    order.returnRequest?.refundStatus === 'completed'
+  );
 }
 
 /**
@@ -49,15 +78,13 @@ export function canCancelOrder(order: Order): boolean {
  * Check whether cancelling an order entitles the customer to a prepaid refund initiation.
  */
 export function shouldInitiateCancellationRefund(order: Order): boolean {
-  const method = order.paymentMethod?.toLowerCase();
-  if (method === 'cod') {
-    return order.paymentStatus === 'completed' || order.paymentStatus === 'paid';
-  }
+  if (isRefundCompleted(order)) return false;
   return order.paymentStatus === 'completed' || order.paymentStatus === 'paid';
 }
 
 /**
- * Resolve the exact delivery timestamp of a delivered order.
+ * Resolve the actual delivery timestamp of a delivered order.
+ * Never uses order placement timestamp (createdAt).
  */
 export function getOrderDeliveredAt(order: Order): string | null {
   if (order.deliveredAt) return order.deliveredAt;
@@ -65,8 +92,9 @@ export function getOrderDeliveredAt(order: Order): string | null {
     (step) => step.status === 'delivered' && step.completed && step.timestamp
   );
   if (deliveredStep?.timestamp) return deliveredStep.timestamp;
-  if (order.status === 'delivered') {
-    return order.updatedAt || order.createdAt;
+  // Only fall back to updatedAt if status is explicitly delivered and updatedAt differs from createdAt
+  if (order.status === 'delivered' && order.updatedAt) {
+    return order.updatedAt;
   }
   return null;
 }
@@ -110,9 +138,20 @@ export function evaluateReturnEligibility(
   };
 
   if (order.returnRequest) {
+    const requestedQtyMap = new Map<string, number>();
+    for (const prevItem of order.returnRequest.items || []) {
+      const pid = prevItem.productId || prevItem.id || '';
+      requestedQtyMap.set(pid, (requestedQtyMap.get(pid) || 0) + prevItem.quantity);
+    }
+    const allItemsAlreadyCovered = order.items.every((item) => {
+      const pid = item.productId || item.id || '';
+      return (requestedQtyMap.get(pid) || 0) >= item.quantity;
+    });
     return {
       ...baseResult,
-      reason: `A return request (#${order.returnRequest.id.slice(-8).toUpperCase()}) has already been submitted for this order.`,
+      reason: allItemsAlreadyCovered
+        ? `A return request (#${order.returnRequest.id.slice(-8).toUpperCase()}) already exists covering these item quantities.`
+        : `A return request (#${order.returnRequest.id.slice(-8).toUpperCase()}) has already been submitted for this order.`,
     };
   }
 
@@ -127,6 +166,13 @@ export function evaluateReturnEligibility(
     return {
       ...baseResult,
       reason: 'Return and refund requests are only allowed after the order is delivered.',
+    };
+  }
+
+  if (isRefundCompleted(order)) {
+    return {
+      ...baseResult,
+      reason: 'A refund has already been completed for this order.',
     };
   }
 

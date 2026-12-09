@@ -38,7 +38,7 @@ const CANCELLATION_REASONS = [
 
 const OrderDetailPage: React.FC = () => {
   const { orderId } = useParams<{ orderId: string }>();
-  const { orders, cancelOrder } = useOrders();
+  const { getAccessibleOrder, cancelOrder } = useOrders();
   const { products } = useProducts();
   const { showToast } = useToast();
 
@@ -48,7 +48,7 @@ const OrderDetailPage: React.FC = () => {
   const [cancelling, setCancelling] = useState(false);
   const [cancelError, setCancelError] = useState('');
 
-  const order = orders.find((o) => o.id === orderId);
+  const order = orderId ? getAccessibleOrder(orderId) : undefined;
 
   if (!order) {
     return (
@@ -465,6 +465,17 @@ const OrderDetailPage: React.FC = () => {
             {order.returnRequest.status !== 'rejected' && order.returnRequest.adminNote && (
               <p className="text-xs font-semibold text-forest-900 bg-white/80 rounded-lg p-2.5 border border-gray-200">
                 Admin Response: {order.returnRequest.adminNote}
+              </p>
+            )}
+            {order.returnRequest.status === 'refunded' && (
+              <p className="text-xs font-semibold text-emerald-800">
+                Refund Completed ({formatPrice(order.returnRequest.refundAmount)})
+                {order.returnRequest.refundReference
+                  ? ` • Ref: ${order.returnRequest.refundReference}`
+                  : ''}
+                {order.returnRequest.refundConfirmedAt
+                  ? ` • Confirmed on ${formatDate(order.returnRequest.refundConfirmedAt)}`
+                  : ''}
               </p>
             )}
             <Link

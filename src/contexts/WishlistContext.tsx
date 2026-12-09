@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
-import { saveToStorage, loadFromStorage, STORAGE_KEYS } from '../utils/storage';
+import { saveToStorage, loadFromStorage, getUserScopedKey, STORAGE_KEYS } from '../utils/storage';
+import { useAuth } from './AuthContext';
 
 /* ------------------------------------------------------------------ */
 /*  Types                                                              */
@@ -21,14 +22,28 @@ interface WishlistContextValue {
 const WishlistContext = createContext<WishlistContextValue | undefined>(undefined);
 
 export const WishlistProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const { user } = useAuth();
+  const wishlistKey = getUserScopedKey(STORAGE_KEYS.WISHLIST, user?.id);
+
   const [items, setItems] = useState<string[]>(() =>
-    loadFromStorage<string[]>(STORAGE_KEYS.WISHLIST, []),
+    user?.id ? loadFromStorage<string[]>(getUserScopedKey(STORAGE_KEYS.WISHLIST, user.id), []) : []
   );
 
-  // Persist to localStorage on every change
+  // Switch wishlist cleanly whenever account changes or clears on logout
   useEffect(() => {
-    saveToStorage(STORAGE_KEYS.WISHLIST, items);
-  }, [items]);
+    if (!user?.id) {
+      setItems([]);
+      return;
+    }
+    setItems(loadFromStorage<string[]>(wishlistKey, []));
+  }, [user?.id, wishlistKey]);
+
+  // Persist to user-scoped localStorage key when signed in
+  useEffect(() => {
+    if (user?.id) {
+      saveToStorage(wishlistKey, items);
+    }
+  }, [items, user?.id, wishlistKey]);
 
   /* ---- Actions ---- */
 

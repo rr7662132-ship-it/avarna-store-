@@ -1,8 +1,15 @@
 import React, { createContext, useContext, useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { Product, CartItem } from '../types';
-import { saveToStorage, loadFromStorage, STORAGE_KEYS } from '../utils/storage';
+import {
+  saveToStorage,
+  loadFromStorage,
+  removeFromStorage,
+  getUserScopedKey,
+  STORAGE_KEYS,
+} from '../utils/storage';
 import { useShipping } from './ShippingContext';
 import { useProducts } from './ProductContext';
+import { useAuth } from './AuthContext';
 import { useToast } from '../components/common/Toast';
 
 /* ------------------------------------------------------------------ */
@@ -43,16 +50,43 @@ const CartContext = createContext<CartContextValue | undefined>(undefined);
 export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const { calculateShippingFee } = useShipping();
   const { products } = useProducts();
+  const { user } = useAuth();
   const { showToast } = useToast();
+  const cartKey = getUserScopedKey(STORAGE_KEYS.CART, user?.id);
+
   const [items, setItems] = useState<CartItem[]>(() =>
-    loadFromStorage<CartItem[]>(STORAGE_KEYS.CART, []),
+    loadFromStorage<CartItem[]>(getUserScopedKey(STORAGE_KEYS.CART, user?.id), []),
   );
   const itemsRef = useRef<CartItem[]>(items);
 
+  // Switch cart cleanly per authenticated user (carry guest cart if signed-in cart is empty)
+  useEffect(() => {
+    if (!user?.id) {
+      const guestItems = loadFromStorage<CartItem[]>(
+        getUserScopedKey(STORAGE_KEYS.CART, null),
+        []
+      );
+      itemsRef.current = guestItems;
+      setItems(guestItems);
+      return;
+    }
+
+    const userItems = loadFromStorage<CartItem[]>(cartKey, []);
+    const guestKey = getUserScopedKey(STORAGE_KEYS.CART, null);
+    const guestItems = loadFromStorage<CartItem[]>(guestKey, []);
+    const resolved = userItems.length > 0 ? userItems : guestItems;
+    if (userItems.length === 0 && guestItems.length > 0) {
+      saveToStorage(cartKey, guestItems);
+      removeFromStorage(guestKey);
+    }
+    itemsRef.current = resolved;
+    setItems(resolved);
+  }, [user?.id, cartKey]);
+
   useEffect(() => {
     itemsRef.current = items;
-    saveToStorage(STORAGE_KEYS.CART, items);
-  }, [items]);
+    saveToStorage(cartKey, items);
+  }, [items, cartKey]);
 
   const getAvailableStock = useCallback(
     (productId: string, fallbackProduct?: Product): number => {

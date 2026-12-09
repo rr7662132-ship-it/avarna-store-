@@ -10,17 +10,21 @@ import {
   DeliveryMethod,
   RefundStatus,
 } from '../types';
-import { saveToStorage, loadFromStorage, STORAGE_KEYS } from '../utils/storage';
+import { saveToStorage, loadFromStorage, getUserScopedKey, STORAGE_KEYS } from '../utils/storage';
 import { generateId } from '../utils/format';
 import { formatEstimatedDeliveryWindow, getPincodeValidationError } from '../utils/shipping';
 import {
   canCancelOrder,
   evaluateReturnEligibility,
+  isOrderOwnedByUser,
+  isRefundCompleted,
   isUnpaidCodOrder,
   shouldInitiateCancellationRefund,
 } from '../utils/returns';
+import { isPaymentMethodAvailable, ONLINE_PAYMENTS_ENABLED } from '../utils/payment';
 import { useShipping } from './ShippingContext';
 import { useProducts } from './ProductContext';
+import { useAuth } from './AuthContext';
 import {
   isSupabaseConfigured,
   getSupabaseClient,
@@ -29,6 +33,8 @@ import {
   updateSupabaseOrder,
   updateSupabaseOrderStatus,
   validateAndCreateSupabaseOrder,
+  cancelVerifiedSupabaseOrder,
+  submitVerifiedSupabaseReturnRequest,
 } from '../services/supabase';
 
 /* ------------------------------------------------------------------ */
@@ -77,6 +83,7 @@ interface OrderContextValue {
   ) => Promise<void>;
   confirmOrderRefund: (orderId: string, refundReference?: string) => Promise<void>;
   getOrder: (orderId: string) => Order | undefined;
+  getAccessibleOrder: (orderId: string) => Order | undefined;
 }
 
 /* ------------------------------------------------------------------ */
@@ -99,9 +106,19 @@ export const OrderProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     isExpressSupportedForPincode,
   } = useShipping();
   const { products, applyStockDeltas, refreshProducts } = useProducts();
-  const [orders, setOrders] = useState<Order[]>(() =>
-    sortOrdersNewest(loadFromStorage<Order[]>(STORAGE_KEYS.ORDERS, []))
+  const { user, isAdmin } = useAuth();
+  const ordersStorageKey = getUserScopedKey(
+    STORAGE_KEYS.ORDERS,
+    user ? (isAdmin ? 'admin' : user.id) : null
   );
+
+  const [orders, setOrders] = useState<Order[]>(() => {
+    if (!user) return [];
+    const raw = loadFromStorage<Order[]>(ordersStorageKey, []);
+    return sortOrdersNewest(
+      isAdmin ? raw : raw.filter((o) => isOrderOwnedByUser(o, user))
+    );
+  });
   const ordersRef = useRef<Order[]>(orders);
   const [loading, setLoading] = useState<boolean>(isSupabaseConfigured());
 
@@ -110,45 +127,69 @@ export const OrderProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   }, [orders]);
 
   const refreshOrders = useCallback(async () => {
+    if (!user) {
+      ordersRef.current = [];
+      setOrders([]);
+      setLoading(false);
+      return;
+    }
+
     if (!isSupabaseConfigured()) {
-      const localOrders = sortOrdersNewest(loadFromStorage<Order[]>(STORAGE_KEYS.ORDERS, []));
+      const localOrders = sortOrdersNewest(
+        loadFromStorage<Order[]>(ordersStorageKey, []).filter(
+          (o) => isAdmin || isOrderOwnedByUser(o, user)
+        )
+      );
+      ordersRef.current = localOrders;
       setOrders(localOrders);
       setLoading(false);
       return;
     }
 
     try {
-      const cloudOrders = await getSupabaseOrders();
+      const cloudOrders = await getSupabaseOrders({
+        userId: user.id,
+        email: user.email,
+        isAdmin,
+      });
       if (cloudOrders !== null) {
-        const localOrders = loadFromStorage<Order[]>(STORAGE_KEYS.ORDERS, []);
-        const cloudIds = new Set(cloudOrders.map((o) => o.id));
+        const scopedCloud = isAdmin
+          ? cloudOrders
+          : cloudOrders.filter((o) => isOrderOwnedByUser(o, user));
+        const localOrders = loadFromStorage<Order[]>(ordersStorageKey, []).filter(
+          (o) => isAdmin || isOrderOwnedByUser(o, user)
+        );
+        const cloudIds = new Set(scopedCloud.map((o) => o.id));
         const unsyncedLocal = localOrders.filter((o) => !cloudIds.has(o.id));
 
         for (const localOrder of unsyncedLocal) {
           await upsertSupabaseOrder(localOrder);
         }
 
-        const merged = sortOrdersNewest([...cloudOrders, ...unsyncedLocal]);
+        const merged = sortOrdersNewest([...scopedCloud, ...unsyncedLocal]);
         ordersRef.current = merged;
         setOrders(merged);
-        saveToStorage(STORAGE_KEYS.ORDERS, merged);
+        saveToStorage(ordersStorageKey, merged);
       }
     } catch (err) {
       console.error('Failed to refresh orders:', err);
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [user, isAdmin, ordersStorageKey]);
 
   // Initial fetch + Supabase Realtime subscription + cross-tab localStorage listener
   useEffect(() => {
     refreshOrders();
 
     const handleStorage = (e: StorageEvent) => {
-      if (e.key === STORAGE_KEYS.ORDERS && e.newValue) {
+      if (e.key === ordersStorageKey && e.newValue && user) {
         try {
           const parsed = JSON.parse(e.newValue) as Order[];
-          setOrders(sortOrdersNewest(parsed));
+          const scoped = isAdmin
+            ? parsed
+            : parsed.filter((o) => isOrderOwnedByUser(o, user));
+          setOrders(sortOrdersNewest(scoped));
         } catch {
           // ignore malformed JSON
         }
@@ -157,9 +198,9 @@ export const OrderProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     window.addEventListener('storage', handleStorage);
 
     const client = getSupabaseClient();
-    if (isSupabaseConfigured() && client) {
+    if (isSupabaseConfigured() && client && user) {
       const channel = client
-        .channel('public:orders')
+        .channel(`public:orders:${isAdmin ? 'admin' : user.id}`)
         .on(
           'postgres_changes',
           { event: '*', schema: 'public', table: 'orders' },
@@ -178,12 +219,14 @@ export const OrderProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     return () => {
       window.removeEventListener('storage', handleStorage);
     };
-  }, [refreshOrders]);
+  }, [refreshOrders, ordersStorageKey, user, isAdmin]);
 
-  // Persist to localStorage on every change
+  // Persist to user-scoped localStorage on every change
   useEffect(() => {
-    saveToStorage(STORAGE_KEYS.ORDERS, orders);
-  }, [orders]);
+    if (user) {
+      saveToStorage(ordersStorageKey, orders);
+    }
+  }, [orders, user, ordersStorageKey]);
 
   /* ---- Actions ---- */
 
@@ -195,8 +238,18 @@ export const OrderProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       customerEmail?: string,
       shippingMethod: DeliveryMethod = 'standard'
     ): Promise<Order> => {
+      if (!user) {
+        throw new Error('Please sign in to place an order.');
+      }
+
       if (!items || items.length === 0) {
         throw new Error('Your cart is empty.');
+      }
+
+      if (!isPaymentMethodAvailable(paymentMethod)) {
+        throw new Error(
+          'Selected payment method is currently unavailable until online payment gateway integration is completed. Please choose Cash on Delivery.'
+        );
       }
 
       const pinErr = getPincodeValidationError(address.pincode || '');
@@ -258,15 +311,16 @@ export const OrderProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         email: customerEmail || address.email,
       };
 
+      const isVerifiedOnline = ONLINE_PAYMENTS_ENABLED && paymentMethod.toLowerCase() !== 'cod';
       const newOrder: Order = {
         id: `ORD-${generateId().toUpperCase()}`,
-        userId: address.userId ?? '',
-        customerEmail: enrichedAddress.email,
+        userId: user.id,
+        customerEmail: user.email || enrichedAddress.email,
         items: orderItems,
         address: enrichedAddress,
         shippingAddress: enrichedAddress,
         paymentMethod,
-        paymentStatus: paymentMethod === 'cod' ? 'pending' : 'completed',
+        paymentStatus: isVerifiedOnline ? 'completed' : 'pending',
         subtotal,
         shipping,
         shippingCost: shipping,
@@ -315,11 +369,13 @@ export const OrderProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       const nextOrders = sortOrdersNewest([newOrder, ...ordersRef.current]);
       ordersRef.current = nextOrders;
       setOrders(nextOrders);
-      saveToStorage(STORAGE_KEYS.ORDERS, nextOrders);
+      saveToStorage(ordersStorageKey, nextOrders);
 
       return newOrder;
     },
     [
+      user,
+      ordersStorageKey,
       products,
       applyStockDeltas,
       refreshProducts,
@@ -338,9 +394,18 @@ export const OrderProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       reason: string,
       cancelledBy: 'customer' | 'admin' = 'customer'
     ): Promise<Order> => {
+      if (!user) {
+        throw new Error('Authentication required.');
+      }
+      if (cancelledBy === 'admin' && !isAdmin) {
+        throw new Error('Unauthorized: Admin access required.');
+      }
       const existing = ordersRef.current.find((o) => o.id === orderId);
       if (!existing) {
         throw new Error('Order not found.');
+      }
+      if (!isAdmin && !isOrderOwnedByUser(existing, user)) {
+        throw new Error('Unauthorized: You cannot cancel another customer’s order.');
       }
       if (!canCancelOrder(existing)) {
         throw new Error(
@@ -389,10 +454,21 @@ export const OrderProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         updatedAt: now,
       };
 
+      if (isSupabaseConfigured()) {
+        const res = await cancelVerifiedSupabaseOrder(orderId, updatedOrder, {
+          userId: user.id,
+          email: user.email,
+          isAdmin,
+        });
+        if (!res.ok) {
+          throw new Error(res.error || 'Unable to cancel order on server.');
+        }
+      }
+
       const nextOrders = ordersRef.current.map((o) => (o.id === orderId ? updatedOrder : o));
       ordersRef.current = nextOrders;
       setOrders(nextOrders);
-      saveToStorage(STORAGE_KEYS.ORDERS, nextOrders);
+      saveToStorage(ordersStorageKey, nextOrders);
 
       if (shouldRestoreStock) {
         await applyStockDeltas(
@@ -403,24 +479,27 @@ export const OrderProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         );
       }
 
-      if (isSupabaseConfigured()) {
-        await updateSupabaseOrder(updatedOrder);
-      }
-
       return updatedOrder;
     },
-    [applyStockDeltas]
+    [applyStockDeltas, user, isAdmin, ordersStorageKey]
   );
 
   const getOrdersByUser = useCallback(
-    (userId: string) => orders.filter((o) => o.userId === userId),
-    [orders]
+    (userId: string) => {
+      if (!user) return [];
+      if (!isAdmin && userId !== user.id) return [];
+      return orders.filter((o) => o.userId === userId);
+    },
+    [orders, user, isAdmin]
   );
 
-  const getAllOrders = useCallback(() => orders, [orders]);
+  const getAllOrders = useCallback(() => (isAdmin ? orders : []), [orders, isAdmin]);
 
   const updateOrderStatus = useCallback(
     async (orderId: string, status: OrderStatus) => {
+      if (!isAdmin) {
+        throw new Error('Unauthorized: Admin access required.');
+      }
       const existing = ordersRef.current.find((o) => o.id === orderId);
       if (!existing) {
         if (isSupabaseConfigured()) {
@@ -465,17 +544,20 @@ export const OrderProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       const nextOrders = ordersRef.current.map((o) => (o.id === orderId ? updatedOrderObj : o));
       ordersRef.current = nextOrders;
       setOrders(nextOrders);
-      saveToStorage(STORAGE_KEYS.ORDERS, nextOrders);
+      saveToStorage(ordersStorageKey, nextOrders);
 
       if (isSupabaseConfigured()) {
         await updateSupabaseOrder(updatedOrderObj);
       }
     },
-    [cancelOrder]
+    [cancelOrder, isAdmin, ordersStorageKey]
   );
 
   const updatePaymentStatus = useCallback(
     async (orderId: string, paymentStatus: Order['paymentStatus']) => {
+      if (!isAdmin) {
+        throw new Error('Unauthorized: Admin access required.');
+      }
       const now = new Date().toISOString();
       const existing = ordersRef.current.find((o) => o.id === orderId);
       if (!existing) {
@@ -490,6 +572,8 @@ export const OrderProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           ? 'completed'
           : paymentStatus === 'refund_initiated'
           ? 'initiated'
+          : paymentStatus === 'completed' || paymentStatus === 'paid' || paymentStatus === 'pending'
+          ? 'none'
           : existing.refundStatus;
 
       const updatedOrderObj: Order = {
@@ -504,20 +588,26 @@ export const OrderProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       const nextOrders = ordersRef.current.map((o) => (o.id === orderId ? updatedOrderObj : o));
       ordersRef.current = nextOrders;
       setOrders(nextOrders);
-      saveToStorage(STORAGE_KEYS.ORDERS, nextOrders);
+      saveToStorage(ordersStorageKey, nextOrders);
 
       if (isSupabaseConfigured()) {
         await updateSupabaseOrder(updatedOrderObj);
       }
     },
-    []
+    [isAdmin, ordersStorageKey]
   );
 
   const submitReturnRequest = useCallback(
     async (orderId: string, payload: SubmitReturnPayload): Promise<ReturnRequest | null> => {
+      if (!user) {
+        throw new Error('Please sign in to submit a return request.');
+      }
       const existing = ordersRef.current.find((o) => o.id === orderId);
       if (!existing) {
         throw new Error('Order not found.');
+      }
+      if (!isAdmin && !isOrderOwnedByUser(existing, user)) {
+        throw new Error('Unauthorized: You cannot request a return for another customer’s order.');
       }
 
       const eligibility = evaluateReturnEligibility(existing, products);
@@ -553,18 +643,25 @@ export const OrderProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         updatedAt: now,
       };
 
+      if (isSupabaseConfigured()) {
+        const res = await submitVerifiedSupabaseReturnRequest(orderId, updatedOrderObj, {
+          userId: user.id,
+          email: user.email,
+          isAdmin,
+        });
+        if (!res.ok) {
+          throw new Error(res.error || 'Return request blocked by server validation.');
+        }
+      }
+
       const nextOrders = ordersRef.current.map((o) => (o.id === orderId ? updatedOrderObj : o));
       ordersRef.current = nextOrders;
       setOrders(nextOrders);
-      saveToStorage(STORAGE_KEYS.ORDERS, nextOrders);
-
-      if (isSupabaseConfigured()) {
-        await updateSupabaseOrder(updatedOrderObj);
-      }
+      saveToStorage(ordersStorageKey, nextOrders);
 
       return createdReq;
     },
-    [products]
+    [products, user, isAdmin, ordersStorageKey]
   );
 
   const resolveReturnRequest = useCallback(
@@ -573,6 +670,9 @@ export const OrderProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       decision: Exclude<ReturnRequestStatus, 'pending'>,
       noteOrOptions?: string | ResolveReturnOptions
     ) => {
+      if (!isAdmin) {
+        throw new Error('Unauthorized: Admin access required.');
+      }
       const existing = ordersRef.current.find((o) => o.id === orderId);
       if (!existing || !existing.returnRequest) {
         throw new Error('Return request not found.');
@@ -588,13 +688,15 @@ export const OrderProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         throw new Error('Please provide a reason for rejecting this return request.');
       }
 
-      if (
-        (decision === 'refund-initiated' || decision === 'refunded') &&
-        isUnpaidCodOrder(existing)
-      ) {
-        throw new Error(
-          'Refunds cannot be processed for unpaid Cash on Delivery orders until payment is collected.'
-        );
+      if (decision === 'refund-initiated' || decision === 'refunded') {
+        if (isRefundCompleted(existing)) {
+          throw new Error('Refund has already been completed for this order.');
+        }
+        if (isUnpaidCodOrder(existing)) {
+          throw new Error(
+            'Refunds cannot be processed for unpaid Cash on Delivery orders until payment is collected.'
+          );
+        }
       }
 
       if (decision === 'refunded' && options.confirmRefund === false) {
@@ -669,7 +771,7 @@ export const OrderProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       const nextOrders = ordersRef.current.map((o) => (o.id === orderId ? updatedOrderObj : o));
       ordersRef.current = nextOrders;
       setOrders(nextOrders);
-      saveToStorage(STORAGE_KEYS.ORDERS, nextOrders);
+      saveToStorage(ordersStorageKey, nextOrders);
 
       if (shouldRestock) {
         await applyStockDeltas(
@@ -684,14 +786,20 @@ export const OrderProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         await updateSupabaseOrder(updatedOrderObj);
       }
     },
-    [applyStockDeltas]
+    [applyStockDeltas, isAdmin, ordersStorageKey]
   );
 
   const confirmOrderRefund = useCallback(
     async (orderId: string, refundReference?: string) => {
+      if (!isAdmin) {
+        throw new Error('Unauthorized: Admin access required.');
+      }
       const existing = ordersRef.current.find((o) => o.id === orderId);
       if (!existing) {
         throw new Error('Order not found.');
+      }
+      if (isRefundCompleted(existing)) {
+        throw new Error('Refund has already been completed for this order.');
       }
       if (isUnpaidCodOrder(existing)) {
         throw new Error('Cannot complete refund on an unpaid Cash on Delivery order.');
@@ -722,18 +830,29 @@ export const OrderProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       const nextOrders = ordersRef.current.map((o) => (o.id === orderId ? updatedOrderObj : o));
       ordersRef.current = nextOrders;
       setOrders(nextOrders);
-      saveToStorage(STORAGE_KEYS.ORDERS, nextOrders);
+      saveToStorage(ordersStorageKey, nextOrders);
 
       if (isSupabaseConfigured()) {
         await updateSupabaseOrder(updatedOrderObj);
       }
     },
-    []
+    [isAdmin, ordersStorageKey]
   );
 
   const getOrder = useCallback(
     (orderId: string) => orders.find((o) => o.id === orderId),
     [orders]
+  );
+
+  const getAccessibleOrder = useCallback(
+    (orderId: string) => {
+      if (!user) return undefined;
+      const found = orders.find((o) => o.id === orderId);
+      if (!found) return undefined;
+      if (isAdmin || isOrderOwnedByUser(found, user)) return found;
+      return undefined;
+    },
+    [orders, user, isAdmin]
   );
 
   const value: OrderContextValue = {
@@ -750,6 +869,7 @@ export const OrderProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     resolveReturnRequest,
     confirmOrderRefund,
     getOrder,
+    getAccessibleOrder,
   };
 
   return <OrderContext.Provider value={value}>{children}</OrderContext.Provider>;

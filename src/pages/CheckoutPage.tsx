@@ -23,7 +23,7 @@ import { useShipping } from '../contexts/ShippingContext';
 import { useProducts } from '../contexts/ProductContext';
 import { Address, DeliveryMethod, Order } from '../types';
 import { formatPrice, generateId } from '../utils/format';
-import { saveToStorage, loadFromStorage, STORAGE_KEYS } from '../utils/storage';
+import { saveToStorage, loadFromStorage, getUserScopedKey, STORAGE_KEYS } from '../utils/storage';
 import {
   formatEstimatedDeliveryWindow,
   getDeliveryMethodLabel,
@@ -31,6 +31,11 @@ import {
   isValidPincode,
   normalizePincode,
 } from '../utils/shipping';
+import {
+  ONLINE_PAYMENTS_ENABLED,
+  getPaymentMethodDisplayLabel,
+  isPaymentMethodAvailable,
+} from '../utils/payment';
 import Layout from '../components/layout/Layout';
 import PincodeChecker from '../components/common/PincodeChecker';
 
@@ -146,16 +151,31 @@ const CheckoutPage: React.FC = () => {
     }
   }, [items.length, currentStep, navigate]);
 
-  // Load saved addresses
+  // Load saved addresses strictly scoped per signed-in user
   useEffect(() => {
-    const addresses = loadFromStorage<Address[]>(STORAGE_KEYS.ADDRESSES, []);
-    setSavedAddresses(addresses);
-    if (addresses.length > 0) {
-      setSelectedAddressId(addresses[0].id);
+    if (!user?.id) {
+      setSavedAddresses([]);
+      return;
+    }
+    const scopedKey = getUserScopedKey(STORAGE_KEYS.ADDRESSES, user.id);
+    const rawAddresses = loadFromStorage<any[]>(scopedKey, []);
+    const normalized: Address[] = rawAddresses
+      .filter((a) => !a.userId || a.userId === user.id)
+      .map((a) => ({
+        ...a,
+        userId: user.id,
+        addressLine1: a.addressLine1 || a.line1 || '',
+        addressLine2: a.addressLine2 || a.line2 || '',
+      }));
+    setSavedAddresses(normalized);
+    if (normalized.length > 0) {
+      setSelectedAddressId(normalized[0].id);
+      setShowNewAddressForm(false);
     } else {
+      setSelectedAddressId(null);
       setShowNewAddressForm(true);
     }
-  }, []);
+  }, [user?.id]);
 
   const validateAddressForm = (): boolean => {
     const errors: Partial<AddressFormData> = {};
@@ -204,8 +224,9 @@ const CheckoutPage: React.FC = () => {
     setShowNewAddressForm(false);
     setAddressForm(initialAddressForm);
 
-    if (saveAddress) {
-      saveToStorage(STORAGE_KEYS.ADDRESSES, updatedAddresses);
+    if (saveAddress && user?.id) {
+      const scopedKey = getUserScopedKey(STORAGE_KEYS.ADDRESSES, user.id);
+      saveToStorage(scopedKey, updatedAddresses);
     }
 
     return newAddress;
@@ -239,6 +260,12 @@ const CheckoutPage: React.FC = () => {
       setCheckoutError(stockIssues[0]);
       return;
     }
+    if (!isPaymentMethodAvailable(paymentMethod)) {
+      setCheckoutError(
+        'Selected payment method is currently unavailable. Please choose Cash on Delivery.'
+      );
+      return;
+    }
     setCurrentStep(2);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
@@ -261,6 +288,12 @@ const CheckoutPage: React.FC = () => {
     }
     if (stockIssues.length > 0) {
       setCheckoutError(stockIssues[0]);
+      return;
+    }
+    if (!isPaymentMethodAvailable(paymentMethod)) {
+      setCheckoutError(
+        'Selected payment method is currently unavailable. Please choose Cash on Delivery.'
+      );
       return;
     }
 
@@ -802,8 +835,9 @@ const CheckoutPage: React.FC = () => {
                   <div>
                     <p className="text-sm font-semibold text-amber-800">Demo Checkout</p>
                     <p className="text-sm text-amber-700 mt-0.5">
-                      This is a demo checkout. No real payment will be processed. Select any payment
-                      method to simulate an order.
+                      {ONLINE_PAYMENTS_ENABLED
+                        ? 'Select your preferred payment method below.'
+                        : 'Cash on Delivery (COD) is currently active. Online payment options (UPI & Cards) are marked Coming Soon until payment gateway integration is complete.'}
                     </p>
                   </div>
                 </div>
@@ -828,19 +862,28 @@ const CheckoutPage: React.FC = () => {
                         className="w-4 h-4 text-green-700 focus:ring-green-600"
                       />
                       <Banknote className="w-5 h-5 text-green-700" />
-                      <div>
-                        <p className="font-semibold text-gray-900">Cash on Delivery</p>
-                        <p className="text-sm text-gray-500">Pay when you receive your order</p>
+                      <div className="flex-1">
+                        <div className="flex items-center gap-2">
+                          <p className="font-semibold text-gray-900">Cash on Delivery (COD)</p>
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-green-100 text-green-800">
+                            Available
+                          </span>
+                        </div>
+                        <p className="text-sm text-gray-500">
+                          Pay in cash when your plants arrive at your doorstep
+                        </p>
                       </div>
                     </div>
                   </label>
 
                   {/* UPI */}
                   <label
-                    className={`block p-4 rounded-xl border-2 cursor-pointer transition-all duration-200 ${
-                      paymentMethod === 'upi'
-                        ? 'border-green-600 bg-green-50/50 shadow-sm'
-                        : 'border-gray-200 hover:border-gray-300 bg-white'
+                    className={`block p-4 rounded-xl border-2 transition-all duration-200 ${
+                      ONLINE_PAYMENTS_ENABLED
+                        ? paymentMethod === 'upi'
+                          ? 'border-green-600 bg-green-50/50 shadow-sm cursor-pointer'
+                          : 'border-gray-200 hover:border-gray-300 bg-white cursor-pointer'
+                        : 'border-gray-200 bg-gray-50 opacity-70 cursor-not-allowed'
                     }`}
                   >
                     <div className="flex items-center gap-3">
@@ -848,33 +891,42 @@ const CheckoutPage: React.FC = () => {
                         type="radio"
                         name="payment"
                         value="upi"
+                        disabled={!ONLINE_PAYMENTS_ENABLED}
                         checked={paymentMethod === 'upi'}
-                        onChange={(e) => setPaymentMethod(e.target.value)}
-                        className="w-4 h-4 text-green-700 focus:ring-green-600"
+                        onChange={(e) => {
+                          if (ONLINE_PAYMENTS_ENABLED) setPaymentMethod(e.target.value);
+                        }}
+                        className="w-4 h-4 text-green-700 focus:ring-green-600 disabled:opacity-50"
                       />
                       <Smartphone className="w-5 h-5 text-purple-600" />
                       <div className="flex-1">
-                        <p className="font-semibold text-gray-900">UPI</p>
-                        <p className="text-sm text-gray-500">
-                          Google Pay, PhonePe, Paytm & more
+                        <div className="flex flex-wrap items-center gap-2">
+                          <p className="font-semibold text-gray-900">
+                            UPI (Google Pay, PhonePe, Paytm)
+                          </p>
+                          {!ONLINE_PAYMENTS_ENABLED && (
+                            <span className="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-amber-100 text-amber-800">
+                              Coming Soon
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-xs sm:text-sm text-gray-500">
+                          {ONLINE_PAYMENTS_ENABLED
+                            ? 'Pay instantly via UPI apps'
+                            : 'Currently unavailable until online payment gateway integration is completed.'}
                         </p>
                       </div>
                     </div>
-                    {paymentMethod === 'upi' && (
-                      <div className="mt-3 ml-7 p-3 bg-purple-50 rounded-lg border border-purple-100">
-                        <p className="text-sm text-purple-700 italic">
-                          🔜 Payment gateway integration coming soon. Order will be placed as COD.
-                        </p>
-                      </div>
-                    )}
                   </label>
 
                   {/* Card */}
                   <label
-                    className={`block p-4 rounded-xl border-2 cursor-pointer transition-all duration-200 ${
-                      paymentMethod === 'card'
-                        ? 'border-green-600 bg-green-50/50 shadow-sm'
-                        : 'border-gray-200 hover:border-gray-300 bg-white'
+                    className={`block p-4 rounded-xl border-2 transition-all duration-200 ${
+                      ONLINE_PAYMENTS_ENABLED
+                        ? paymentMethod === 'card'
+                          ? 'border-green-600 bg-green-50/50 shadow-sm cursor-pointer'
+                          : 'border-gray-200 hover:border-gray-300 bg-white cursor-pointer'
+                        : 'border-gray-200 bg-gray-50 opacity-70 cursor-not-allowed'
                     }`}
                   >
                     <div className="flex items-center gap-3">
@@ -882,23 +934,30 @@ const CheckoutPage: React.FC = () => {
                         type="radio"
                         name="payment"
                         value="card"
+                        disabled={!ONLINE_PAYMENTS_ENABLED}
                         checked={paymentMethod === 'card'}
-                        onChange={(e) => setPaymentMethod(e.target.value)}
-                        className="w-4 h-4 text-green-700 focus:ring-green-600"
+                        onChange={(e) => {
+                          if (ONLINE_PAYMENTS_ENABLED) setPaymentMethod(e.target.value);
+                        }}
+                        className="w-4 h-4 text-green-700 focus:ring-green-600 disabled:opacity-50"
                       />
                       <CreditCard className="w-5 h-5 text-blue-600" />
                       <div className="flex-1">
-                        <p className="font-semibold text-gray-900">Credit / Debit Card</p>
-                        <p className="text-sm text-gray-500">Visa, Mastercard, RuPay</p>
-                      </div>
-                    </div>
-                    {paymentMethod === 'card' && (
-                      <div className="mt-3 ml-7 p-3 bg-blue-50 rounded-lg border border-blue-100">
-                        <p className="text-sm text-blue-700 italic">
-                          🔜 Payment gateway integration coming soon. Order will be placed as COD.
+                        <div className="flex flex-wrap items-center gap-2">
+                          <p className="font-semibold text-gray-900">Credit / Debit Card</p>
+                          {!ONLINE_PAYMENTS_ENABLED && (
+                            <span className="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-amber-100 text-amber-800">
+                              Coming Soon
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-xs sm:text-sm text-gray-500">
+                          {ONLINE_PAYMENTS_ENABLED
+                            ? 'Visa, Mastercard, RuPay'
+                            : 'Currently unavailable until online payment gateway integration is completed.'}
                         </p>
                       </div>
-                    )}
+                    </div>
                   </label>
                 </div>
 
@@ -931,7 +990,12 @@ const CheckoutPage: React.FC = () => {
                   <button
                     type="button"
                     onClick={handlePlaceOrder}
-                    disabled={isPlacingOrder || !isActivePincodeSupported || stockIssues.length > 0}
+                    disabled={
+                      isPlacingOrder ||
+                      !isActivePincodeSupported ||
+                      stockIssues.length > 0 ||
+                      !isPaymentMethodAvailable(paymentMethod)
+                    }
                     className="bg-green-800 hover:bg-green-900 text-white font-semibold py-3 px-8 rounded-xl transition-all duration-200 shadow-lg shadow-green-800/20 disabled:opacity-60 disabled:cursor-not-allowed flex items-center gap-2"
                   >
                     {isPlacingOrder ? (
@@ -997,11 +1061,9 @@ const CheckoutPage: React.FC = () => {
                         Payment Method
                       </p>
                       <p className="mt-1 text-sm font-semibold text-gray-900">
-                        {paymentMethod === 'cod'
-                          ? 'Cash on Delivery'
-                          : paymentMethod === 'upi'
-                          ? 'UPI'
-                          : 'Card'}
+                        {getPaymentMethodDisplayLabel(
+                          placedOrder?.paymentMethod || paymentMethod
+                        )}
                       </p>
                     </div>
                     <div>

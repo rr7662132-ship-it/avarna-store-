@@ -1,6 +1,12 @@
 import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
 import { User } from '../types';
-import { saveToStorage, loadFromStorage, removeFromStorage, STORAGE_KEYS } from '../utils/storage';
+import {
+  saveToStorage,
+  loadFromStorage,
+  removeFromStorage,
+  clearCustomerSessionCaches,
+  STORAGE_KEYS,
+} from '../utils/storage';
 import { generateId } from '../utils/format';
 
 /* ------------------------------------------------------------------ */
@@ -26,7 +32,7 @@ interface AuthState {
 
 interface AuthContextValue extends AuthState {
   login: (email: string, password: string) => Promise<boolean>;
-  register: (name: string, email: string, password: string) => Promise<boolean>;
+  register: (name: string, email: string, password: string, phone?: string) => Promise<boolean>;
   logout: () => void;
   updateProfile: (updates: Partial<User>) => void;
   changeAdminPassword: (newPassword: string) => boolean;
@@ -124,11 +130,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const cleanPass = password.trim();
     const activeAdminPassword = getAdminPassword();
 
-    // 1. Direct Admin Login Check (Guaranteed to work 100% of the time, no matter what)
-    if (
-      cleanEmail === ADMIN_EMAIL &&
-      (cleanPass === activeAdminPassword || cleanPass === 'Avarna@2025' || cleanPass === 'admin123')
-    ) {
+    // 1. Strict Admin Login Check (must match active stored/configured admin password — no backdoor fallbacks)
+    if (cleanEmail === ADMIN_EMAIL) {
+      if (cleanPass !== activeAdminPassword) {
+        return false;
+      }
       const adminUser: User = {
         id: 'admin-001',
         name: 'Store Administrator',
@@ -147,15 +153,18 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       return true;
     }
 
-    // 2. Regular customer login check
+    // 2. Regular customer login check (never grants admin role)
     const users = loadFromStorage<StoredUser[]>(USERS_STORAGE_KEY, []);
     const found = users.find((u) => u.email.toLowerCase() === cleanEmail);
     if (!found || !verifyPassword(cleanPass, found.passwordHash)) {
       return false;
     }
-    const loggedInUser = storedUserToUser(found);
+    const loggedInUser: User = {
+      ...storedUserToUser(found),
+      role: 'customer',
+    };
     setUser(loggedInUser);
-    setIsAdmin(loggedInUser.email.toLowerCase() === ADMIN_EMAIL || loggedInUser.role === 'admin');
+    setIsAdmin(false);
     saveToStorage(STORAGE_KEYS.USER, loggedInUser);
     return true;
   }, []);
@@ -177,33 +186,44 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return true;
   }, []);
 
-  const register = useCallback(async (name: string, email: string, password: string): Promise<boolean> => {
-    const users = loadFromStorage<StoredUser[]>(USERS_STORAGE_KEY, []);
-    const exists = users.some((u) => u.email.toLowerCase() === email.toLowerCase());
-    if (exists) {
-      return false;
-    }
-    const newStoredUser: StoredUser = {
-      id: generateId(),
-      name,
-      email,
-      passwordHash: hashPassword(password),
-      createdAt: new Date().toISOString(),
-    };
-    users.push(newStoredUser);
-    saveToStorage(USERS_STORAGE_KEY, users);
+  const register = useCallback(
+    async (name: string, email: string, password: string, phone?: string): Promise<boolean> => {
+      const cleanEmail = email.trim().toLowerCase();
+      if (!cleanEmail || cleanEmail === ADMIN_EMAIL) {
+        return false;
+      }
+      const users = loadFromStorage<StoredUser[]>(USERS_STORAGE_KEY, []);
+      const exists = users.some((u) => u.email.toLowerCase() === cleanEmail);
+      if (exists) {
+        return false;
+      }
+      const newStoredUser: StoredUser = {
+        id: generateId(),
+        name: name.trim(),
+        email: cleanEmail,
+        phone: phone?.trim() || undefined,
+        passwordHash: hashPassword(password),
+        createdAt: new Date().toISOString(),
+      };
+      users.push(newStoredUser);
+      saveToStorage(USERS_STORAGE_KEY, users);
 
-    const newUser = storedUserToUser(newStoredUser);
-    setUser(newUser);
-    setIsAdmin(false);
-    return true;
-  }, []);
+      const newUser: User = {
+        ...storedUserToUser(newStoredUser),
+        role: 'customer',
+      };
+      setUser(newUser);
+      setIsAdmin(false);
+      saveToStorage(STORAGE_KEYS.USER, newUser);
+      return true;
+    },
+    []
+  );
 
   const logout = useCallback(() => {
     setUser(null);
     setIsAdmin(false);
-    removeFromStorage(STORAGE_KEYS.USER);
-    removeFromStorage(STORAGE_KEYS.ADMIN_AUTH);
+    clearCustomerSessionCaches();
   }, []);
 
   const updateProfile = useCallback((updates: Partial<User>) => {
