@@ -1,5 +1,5 @@
 import React, { useState, useMemo, useEffect } from 'react';
-import { useParams, Link } from 'react-router-dom';
+import { useParams, Link, useNavigate } from 'react-router-dom';
 import {
   ChevronRight,
   Heart,
@@ -16,6 +16,7 @@ import {
   Wind,
   Ruler,
   Star,
+  Zap,
 } from 'lucide-react';
 import { useProducts } from '../contexts/ProductContext';
 import { useCart } from '../contexts/CartContext';
@@ -32,8 +33,9 @@ type TabId = 'description' | 'care' | 'info';
 const ProductDetailPage: React.FC = () => {
   const { id } = useParams<{ id: string }>();
   const { products, categories, loading } = useProducts();
-  const { addToCart } = useCart();
+  const { addToCart, getCartItem } = useCart();
   const { addToWishlist, removeFromWishlist, isInWishlist } = useWishlist();
+  const navigate = useNavigate();
 
   const [quantity, setQuantity] = useState(1);
   const [activeTab, setActiveTab] = useState<TabId>('description');
@@ -74,16 +76,34 @@ const ProductDetailPage: React.FC = () => {
   const currentImage = images[selectedImageIndex] ?? product?.image ?? '';
 
   const wishlisted = product ? isInWishlist(product.id) : false;
+  const availableStock = product
+    ? product.inStock === false
+      ? 0
+      : Math.max(0, product.stockCount ?? 0)
+    : 0;
+  const isOutOfStock = availableStock <= 0;
+  const inCartQty = product ? getCartItem(product.id)?.quantity || 0 : 0;
+  const remainingAddable = Math.max(0, availableStock - inCartQty);
+  const maxSelectableQty = Math.max(1, remainingAddable || availableStock);
 
   // Handlers
   const handleQuantityChange = (delta: number) => {
-    setQuantity((prev) => Math.max(1, Math.min(prev + delta, 99)));
+    setQuantity((prev) => Math.max(1, Math.min(prev + delta, maxSelectableQty)));
   };
 
   const handleAddToCart = () => {
-    if (product && product.inStock !== false) {
+    if (product && !isOutOfStock) {
       addToCart(product, quantity);
     }
+  };
+
+  const handleBuyNow = () => {
+    if (!product || isOutOfStock) return;
+    if (inCartQty === 0) {
+      const ok = addToCart(product, quantity);
+      if (!ok) return;
+    }
+    navigate('/checkout');
   };
 
   const handleToggleWishlist = () => {
@@ -301,10 +321,18 @@ const ProductDetailPage: React.FC = () => {
 
               {/* Stock badge */}
               <div className="mt-4">
-                {product.inStock !== false ? (
-                  <span className="inline-flex items-center gap-1.5 rounded-full bg-green-50 px-3 py-1 text-sm font-medium text-green-700 border border-green-200">
+                {!isOutOfStock ? (
+                  <span
+                    className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-sm font-medium border ${
+                      availableStock <= 5
+                        ? 'bg-amber-50 text-amber-800 border-amber-200'
+                        : 'bg-green-50 text-green-700 border-green-200'
+                    }`}
+                  >
                     <Check size={14} />
-                    In Stock
+                    {availableStock <= 5
+                      ? `Low Stock (${availableStock} left)`
+                      : `In Stock (${availableStock} available)`}
                   </span>
                 ) : (
                   <span className="inline-flex items-center gap-1.5 rounded-full bg-red-50 px-3 py-1 text-sm font-medium text-red-700 border border-red-200">
@@ -339,7 +367,7 @@ const ProductDetailPage: React.FC = () => {
                   <div className="inline-flex items-center rounded-lg border border-gray-300 overflow-hidden">
                     <button
                       onClick={() => handleQuantityChange(-1)}
-                      disabled={quantity <= 1}
+                      disabled={isOutOfStock || quantity <= 1}
                       className="flex h-10 w-10 items-center justify-center text-gray-600 hover:bg-gray-100 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
                     >
                       <Minus size={16} />
@@ -347,13 +375,14 @@ const ProductDetailPage: React.FC = () => {
                     <input
                       type="number"
                       min={1}
-                      max={99}
-                      value={quantity}
+                      max={maxSelectableQty}
+                      disabled={isOutOfStock}
+                      value={isOutOfStock ? 0 : quantity}
                       onChange={(e) =>
                         setQuantity(
                           Math.max(
                             1,
-                            Math.min(99, parseInt(e.target.value) || 1)
+                            Math.min(maxSelectableQty, parseInt(e.target.value) || 1)
                           )
                         )
                       }
@@ -361,7 +390,7 @@ const ProductDetailPage: React.FC = () => {
                     />
                     <button
                       onClick={() => handleQuantityChange(1)}
-                      disabled={quantity >= 99}
+                      disabled={isOutOfStock || quantity >= maxSelectableQty}
                       className="flex h-10 w-10 items-center justify-center text-gray-600 hover:bg-gray-100 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
                     >
                       <Plus size={16} />
@@ -372,13 +401,25 @@ const ProductDetailPage: React.FC = () => {
                 {/* Action buttons */}
                 <button
                   onClick={handleAddToCart}
-                  disabled={product.inStock === false}
-                  className="flex w-full items-center justify-center gap-2 rounded-xl bg-forest-600 px-6 py-3.5 text-base font-semibold text-white shadow-sm hover:bg-forest-700 active:bg-forest-800 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+                  disabled={isOutOfStock || remainingAddable <= 0}
+                  className="flex w-full items-center justify-center gap-2 rounded-xl bg-forest-600 px-6 py-3.5 text-base font-semibold text-white shadow-sm hover:bg-forest-700 active:bg-forest-800 disabled:bg-gray-300 disabled:text-gray-500 disabled:cursor-not-allowed transition-colors"
                 >
                   <ShoppingCart size={20} />
-                  {product.inStock === false
+                  {isOutOfStock
                     ? 'Out of Stock'
+                    : remainingAddable <= 0
+                    ? `Max Available (${availableStock}) Already in Cart`
                     : 'Add to Cart'}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleBuyNow}
+                  disabled={isOutOfStock}
+                  className="flex w-full items-center justify-center gap-2 rounded-xl bg-amber-500 px-6 py-3.5 text-base font-semibold text-white shadow-sm hover:bg-amber-600 disabled:bg-gray-200 disabled:text-gray-400 disabled:cursor-not-allowed transition-colors"
+                >
+                  <Zap size={20} />
+                  {isOutOfStock ? 'Buy Now Unavailable (Out of Stock)' : 'Buy Now'}
                 </button>
 
                 <button

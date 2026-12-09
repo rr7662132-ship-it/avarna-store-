@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
+import { useNavigate } from 'react-router-dom';
 import {
   X,
   Heart,
@@ -13,6 +14,7 @@ import {
   Ruler,
   Check,
   XCircle,
+  Zap,
 } from 'lucide-react';
 import { useProductModal } from '../../contexts/ProductModalContext';
 import { useProducts } from '../../contexts/ProductContext';
@@ -27,8 +29,9 @@ const FALLBACK_PLANT_IMAGE =
 const ProductDetailModal: React.FC = () => {
   const { selectedProduct, closeProduct } = useProductModal();
   const { categories, products } = useProducts();
-  const { addToCart } = useCart();
+  const { addToCart, getCartItem } = useCart();
   const { addToWishlist, removeFromWishlist, isInWishlist } = useWishlist();
+  const navigate = useNavigate();
 
   const [quantity, setQuantity] = useState(1);
   const [selectedImageIndex, setSelectedImageIndex] = useState(0);
@@ -79,6 +82,10 @@ const ProductDetailModal: React.FC = () => {
   if (!product) return null;
 
   const currentImage = images[selectedImageIndex] ?? product.image ?? FALLBACK_PLANT_IMAGE;
+  const availableStock = product.inStock === false ? 0 : Math.max(0, product.stockCount ?? 0);
+  const isOutOfStock = availableStock <= 0;
+  const inCartQty = getCartItem(product.id)?.quantity || 0;
+  const remainingAddable = Math.max(0, availableStock - inCartQty);
   const wishlisted = isInWishlist(product.id);
   const categoryName = categories.find((c) => c.id === product.category)?.name || product.category;
 
@@ -94,10 +101,22 @@ const ProductDetailModal: React.FC = () => {
     : 0;
 
   const handleAddToCart = () => {
-    if (product.inStock === false) return;
-    addToCart(product, quantity);
-    setAddedToCart(true);
-    setTimeout(() => setAddedToCart(false), 1800);
+    if (isOutOfStock) return;
+    const ok = addToCart(product, quantity);
+    if (ok) {
+      setAddedToCart(true);
+      setTimeout(() => setAddedToCart(false), 1800);
+    }
+  };
+
+  const handleBuyNow = () => {
+    if (isOutOfStock) return;
+    if (inCartQty === 0) {
+      const ok = addToCart(product, quantity);
+      if (!ok) return;
+    }
+    closeProduct();
+    navigate('/checkout');
   };
 
   const handleToggleWishlist = () => {
@@ -186,10 +205,18 @@ const ProductDetailModal: React.FC = () => {
                   <span className="inline-block rounded-full bg-forest-50 px-3 py-1 text-xs font-semibold uppercase tracking-wider text-forest-700">
                     {categoryName}
                   </span>
-                  {product.inStock !== false ? (
-                    <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-medium text-emerald-700">
+                  {!isOutOfStock ? (
+                    <span
+                      className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-medium ${
+                        availableStock <= 5
+                          ? 'bg-amber-50 text-amber-800'
+                          : 'bg-emerald-50 text-emerald-700'
+                      }`}
+                    >
                       <Check className="h-3.5 w-3.5" />
-                      In Stock
+                      {availableStock <= 5
+                        ? `Low Stock (${availableStock} left)`
+                        : `In Stock (${availableStock} available)`}
                     </span>
                   ) : (
                     <span className="inline-flex items-center gap-1 rounded-full bg-red-50 px-2.5 py-1 text-xs font-medium text-red-700">
@@ -295,65 +322,94 @@ const ProductDetailModal: React.FC = () => {
               </div>
 
               {/* Quantity & Actions */}
-              <div className="mt-6 pt-4 border-t border-gray-100 flex flex-wrap items-center gap-3">
-                <div className="flex items-center rounded-xl border border-gray-300 bg-white">
+              <div className="mt-6 pt-4 border-t border-gray-100 space-y-3">
+                <div className="flex flex-wrap items-center gap-3">
+                  <div className="flex items-center rounded-xl border border-gray-300 bg-white">
+                    <button
+                      type="button"
+                      disabled={isOutOfStock || quantity <= 1}
+                      onClick={() => setQuantity((q) => Math.max(1, q - 1))}
+                      className="p-2.5 text-gray-600 hover:text-gray-900 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+                      aria-label="Decrease quantity"
+                    >
+                      <Minus className="h-4 w-4" />
+                    </button>
+                    <span className="w-9 text-center text-sm font-semibold text-gray-900">
+                      {isOutOfStock ? 0 : quantity}
+                    </span>
+                    <button
+                      type="button"
+                      disabled={isOutOfStock || quantity >= Math.max(1, remainingAddable || availableStock)}
+                      onClick={() =>
+                        setQuantity((q) =>
+                          Math.min(Math.max(1, remainingAddable || availableStock), q + 1)
+                        )
+                      }
+                      className="p-2.5 text-gray-600 hover:text-gray-900 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+                      aria-label="Increase quantity"
+                    >
+                      <Plus className="h-4 w-4" />
+                    </button>
+                  </div>
+
                   <button
                     type="button"
-                    onClick={() => setQuantity((q) => Math.max(1, q - 1))}
-                    className="p-2.5 text-gray-600 hover:text-gray-900 transition-colors"
-                    aria-label="Decrease quantity"
+                    onClick={handleAddToCart}
+                    disabled={isOutOfStock || remainingAddable <= 0}
+                    className={`flex-1 min-w-[140px] flex items-center justify-center gap-2 rounded-xl px-5 py-3 text-sm font-semibold text-white transition-all shadow-sm ${
+                      addedToCart
+                        ? 'bg-emerald-600'
+                        : !isOutOfStock && remainingAddable > 0
+                        ? 'bg-forest-700 hover:bg-forest-800'
+                        : 'bg-gray-300 text-gray-500 cursor-not-allowed'
+                    }`}
                   >
-                    <Minus className="h-4 w-4" />
+                    {isOutOfStock ? (
+                      <>
+                        <XCircle className="h-4 w-4" />
+                        Out of Stock
+                      </>
+                    ) : remainingAddable <= 0 ? (
+                      'Max Stock in Cart'
+                    ) : addedToCart ? (
+                      <>
+                        <Check className="h-4 w-4" />
+                        Added to Cart
+                      </>
+                    ) : (
+                      <>
+                        <ShoppingCart className="h-4 w-4" />
+                        Add to Cart
+                      </>
+                    )}
                   </button>
-                  <span className="w-9 text-center text-sm font-semibold text-gray-900">
-                    {quantity}
-                  </span>
+
                   <button
                     type="button"
-                    onClick={() => setQuantity((q) => Math.min(99, q + 1))}
-                    className="p-2.5 text-gray-600 hover:text-gray-900 transition-colors"
-                    aria-label="Increase quantity"
+                    onClick={handleToggleWishlist}
+                    className={`p-3 rounded-xl border transition-colors ${
+                      wishlisted
+                        ? 'border-rose-200 bg-rose-50 text-rose-600'
+                        : 'border-gray-300 text-gray-600 hover:border-rose-200 hover:text-rose-500'
+                    }`}
+                    aria-label={wishlisted ? 'Remove from wishlist' : 'Add to wishlist'}
                   >
-                    <Plus className="h-4 w-4" />
+                    <Heart className={`h-5 w-5 ${wishlisted ? 'fill-current' : ''}`} />
                   </button>
                 </div>
 
                 <button
                   type="button"
-                  onClick={handleAddToCart}
-                  disabled={product.inStock === false}
-                  className={`flex-1 min-w-[150px] flex items-center justify-center gap-2 rounded-xl px-5 py-3 text-sm font-semibold text-white transition-all shadow-sm ${
-                    addedToCart
-                      ? 'bg-emerald-600'
-                      : product.inStock !== false
-                      ? 'bg-forest-700 hover:bg-forest-800'
-                      : 'bg-gray-300 cursor-not-allowed'
+                  onClick={handleBuyNow}
+                  disabled={isOutOfStock}
+                  className={`w-full flex items-center justify-center gap-2 rounded-xl px-5 py-2.5 text-sm font-semibold transition-all ${
+                    isOutOfStock
+                      ? 'bg-gray-100 text-gray-400 border border-gray-200 cursor-not-allowed'
+                      : 'bg-amber-500 hover:bg-amber-600 text-white shadow-sm'
                   }`}
                 >
-                  {addedToCart ? (
-                    <>
-                      <Check className="h-4 w-4" />
-                      Added to Cart
-                    </>
-                  ) : (
-                    <>
-                      <ShoppingCart className="h-4 w-4" />
-                      Add to Cart
-                    </>
-                  )}
-                </button>
-
-                <button
-                  type="button"
-                  onClick={handleToggleWishlist}
-                  className={`p-3 rounded-xl border transition-colors ${
-                    wishlisted
-                      ? 'border-rose-200 bg-rose-50 text-rose-600'
-                      : 'border-gray-300 text-gray-600 hover:border-rose-200 hover:text-rose-500'
-                  }`}
-                  aria-label={wishlisted ? 'Remove from wishlist' : 'Add to wishlist'}
-                >
-                  <Heart className={`h-5 w-5 ${wishlisted ? 'fill-current' : ''}`} />
+                  <Zap className="h-4 w-4" />
+                  {isOutOfStock ? 'Buy Now Unavailable (Out of Stock)' : 'Buy Now'}
                 </button>
               </div>
             </div>

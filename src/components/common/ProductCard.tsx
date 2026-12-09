@@ -17,6 +17,9 @@ const ProductCard: React.FC<ProductCardProps> = ({ product, className = '' }) =>
   const { toggleWishlist, isInWishlist } = useWishlist();
   const { openProduct } = useProductModal();
 
+  const availableStock = product.inStock === false ? 0 : Math.max(0, product.stockCount ?? 0);
+  const isOutOfStock = availableStock <= 0;
+  const isLowStock = availableStock > 0 && availableStock <= 5;
   const wishlisted = isInWishlist(product.id);
   const hasDiscount = product.originalPrice && product.originalPrice > product.price;
   const discountPercent = hasDiscount
@@ -26,7 +29,7 @@ const ProductCard: React.FC<ProductCardProps> = ({ product, className = '' }) =>
   const handleAddToCart = (e: React.MouseEvent) => {
     e.preventDefault();
     e.stopPropagation();
-    if (product.inStock) {
+    if (!isOutOfStock) {
       addToCart(product);
     }
   };
@@ -94,10 +97,15 @@ const ProductCard: React.FC<ProductCardProps> = ({ product, className = '' }) =>
               -{discountPercent}%
             </span>
           )}
+          {isLowStock && (
+            <span className="rounded-full bg-amber-500 px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wide text-white">
+              Only {availableStock} left
+            </span>
+          )}
         </div>
 
         {/* Out of Stock Overlay */}
-        {!product.inStock && (
+        {isOutOfStock && (
           <div className="absolute inset-0 flex items-center justify-center bg-white/60 backdrop-blur-[2px]">
             <span className="rounded-full bg-gray-900 px-4 py-2 text-xs font-semibold uppercase tracking-wide text-white">
               Out of Stock
@@ -153,13 +161,14 @@ const ProductCard: React.FC<ProductCardProps> = ({ product, className = '' }) =>
 
           <button
             onClick={handleAddToCart}
-            disabled={!product.inStock}
+            disabled={isOutOfStock}
             className={`flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-full transition-all duration-200 ${
-              product.inStock
+              !isOutOfStock
                 ? 'bg-forest-600 text-white shadow-sm hover:bg-forest-700 hover:shadow-md active:scale-95'
                 : 'cursor-not-allowed bg-gray-200 text-gray-400'
             }`}
-            aria-label="Add to cart"
+            aria-label={isOutOfStock ? 'Out of Stock' : 'Add to cart'}
+            title={isOutOfStock ? 'Out of Stock' : 'Add to cart'}
           >
             <ShoppingBag className="h-4 w-4" />
           </button>

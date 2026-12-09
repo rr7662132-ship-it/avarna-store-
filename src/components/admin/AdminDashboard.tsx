@@ -43,7 +43,9 @@ const AdminDashboard: React.FC = () => {
   const paidOrdersCount = orders.filter(
     (o) => o.paymentStatus === 'completed' || o.paymentStatus === 'paid'
   ).length;
-  const lowStockProducts = products.filter((p) => p.stockCount !== undefined && p.stockCount < 5);
+  const lowStockProducts = products.filter(
+    (p) => (p.stockCount ?? 0) <= 5 || !p.inStock
+  );
   const recentOrders = [...orders]
     .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
     .slice(0, 10);
@@ -279,8 +281,14 @@ const AdminDashboard: React.FC = () => {
                     />
                     <div className="min-w-0">
                       <p className="text-sm font-medium text-gray-900 truncate">{product.name}</p>
-                      <p className="text-xs text-red-600 font-medium">
-                        {product.stockCount ?? 0} left
+                      <p
+                        className={`text-xs font-medium ${
+                          (product.stockCount ?? 0) <= 0 ? 'text-red-600' : 'text-amber-700'
+                        }`}
+                      >
+                        {(product.stockCount ?? 0) <= 0
+                          ? 'Out of Stock (0 left)'
+                          : `Low Stock (${product.stockCount} left)`}
                       </p>
                     </div>
                   </div>

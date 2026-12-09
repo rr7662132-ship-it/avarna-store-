@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Link, NavLink, Outlet, useNavigate } from 'react-router-dom';
 import { useAuth } from '../../contexts/AuthContext';
 import { useOrders } from '../../contexts/OrderContext';
+import { useProducts } from '../../contexts/ProductContext';
 import CloudSyncModal from './CloudSyncModal';
 import {
   LayoutDashboard,
@@ -39,7 +40,9 @@ const sidebarLinks = [
 const AdminLayout: React.FC = () => {
   const { user, logout, isAuthenticated, isAdmin, changeAdminPassword } = useAuth();
   const { orders } = useOrders();
+  const { products } = useProducts();
   const pendingReturnCount = orders.filter((o) => o.returnRequest?.status === 'pending').length;
+  const lowStockCount = products.filter((p) => (p.stockCount ?? 0) <= 5 || !p.inStock).length;
   const navigate = useNavigate();
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [passwordModalOpen, setPasswordModalOpen] = useState(false);
@@ -158,6 +161,11 @@ const AdminLayout: React.FC = () => {
             >
               <link.icon className="w-5 h-5 flex-shrink-0" />
               <span className="flex-1">{link.label}</span>
+              {link.to === '/admin/products' && lowStockCount > 0 && (
+                <span className="bg-red-500 text-white text-[10px] font-bold px-1.5 py-0.5 rounded-full">
+                  {lowStockCount}
+                </span>
+              )}
               {link.to === '/admin/returns' && pendingReturnCount > 0 && (
                 <span className="bg-amber-400 text-green-950 text-[10px] font-bold px-1.5 py-0.5 rounded-full">
                   {pendingReturnCount}

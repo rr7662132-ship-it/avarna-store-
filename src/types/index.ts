@@ -94,7 +94,14 @@ export interface OrderTimelineStep {
   completed: boolean;
 }
 
-export type ReturnRequestStatus = 'pending' | 'approved' | 'rejected' | 'refunded';
+export type ReturnRequestStatus =
+  | 'pending'
+  | 'approved'
+  | 'rejected'
+  | 'refund-initiated'
+  | 'refunded';
+
+export type RefundStatus = 'none' | 'initiated' | 'completed';
 
 export interface ReturnRequest {
   id: string;
@@ -110,6 +117,12 @@ export interface ReturnRequest {
   items: OrderItem[];
   status: ReturnRequestStatus;
   adminNote?: string;
+  rejectionReason?: string;
+  refundStatus?: RefundStatus;
+  refundReference?: string;
+  refundInitiatedAt?: string;
+  refundConfirmedAt?: string;
+  restocked?: boolean;
   createdAt: string;
   updatedAt: string;
 }
@@ -127,6 +140,7 @@ export interface ShippingConfig {
   serviceableLocations: string[];
   supportedPincodes: string[];
   expressPincodes?: string[];
+  pincodeLocations?: Record<string, string>;
   policySummary: string;
   updatedAt: string;
 }
@@ -147,8 +161,17 @@ export interface Order {
   total: number;
   status: OrderStatus;
   paymentMethod: string;
-  paymentStatus: 'pending' | 'completed' | 'failed' | 'refunded' | 'paid';
+  paymentStatus: 'pending' | 'completed' | 'failed' | 'refund_initiated' | 'refunded' | 'paid';
   estimatedDelivery?: string;
+  deliveredAt?: string;
+  cancelledAt?: string;
+  cancellationReason?: string;
+  cancelledBy?: 'customer' | 'admin';
+  stockRestored?: boolean;
+  refundStatus?: RefundStatus;
+  refundReference?: string;
+  refundInitiatedAt?: string;
+  refundConfirmedAt?: string;
   timeline?: OrderTimelineStep[];
   returnRequest?: ReturnRequest;
   createdAt: string;
@@ -174,6 +197,7 @@ export interface OrderItem {
   productImage: string;
   price: number;
   quantity: number;
+  category?: string;
   id?: string;
   name?: string;
   image?: string;

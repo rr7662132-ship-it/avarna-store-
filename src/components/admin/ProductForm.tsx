@@ -158,10 +158,23 @@ const ProductForm: React.FC<ProductFormProps> = ({ product, onSave, onCancel }) 
     const { name, value, type } = e.target;
     const checked = (e.target as HTMLInputElement).checked;
 
-    setFormData((prev) => ({
-      ...prev,
-      [name]: type === 'checkbox' ? checked : type === 'number' ? parseFloat(value) || 0 : value,
-    }));
+    setFormData((prev) => {
+      const nextVal =
+        type === 'checkbox'
+          ? checked
+          : type === 'number'
+          ? Math.max(0, parseFloat(value) || 0)
+          : value;
+      const updated = { ...prev, [name]: nextVal };
+      if (name === 'stockCount') {
+        const qty = Math.max(0, Math.floor(Number(nextVal) || 0));
+        updated.stockCount = qty;
+        updated.inStock = qty > 0;
+      } else if (name === 'inStock' && checked && prev.stockCount <= 0) {
+        updated.stockCount = 1;
+      }
+      return updated;
+    });
 
     // Clear error on change
     if (errors[name]) {
@@ -221,8 +234,8 @@ const ProductForm: React.FC<ProductFormProps> = ({ product, onSave, onCancel }) 
       longDescription: formData.longDescription.trim() || undefined,
       image: mainImg,
       images: [mainImg, ...cleanedGallery],
-      stockCount: formData.stockCount,
-      inStock: formData.inStock,
+      stockCount: Math.max(0, Math.floor(formData.stockCount)),
+      inStock: formData.inStock && formData.stockCount > 0,
       sunlight: formData.sunlight as 'Low Light' | 'Indirect Light' | 'Bright Indirect' | 'Direct Sunlight' | 'Partial Shade',
       watering: formData.watering || 'Water when soil is dry',
       difficulty: formData.difficulty as 'Easy' | 'Moderate' | 'Expert',
@@ -562,7 +575,9 @@ const ProductForm: React.FC<ProductFormProps> = ({ product, onSave, onCancel }) 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             {/* Stock Count */}
             <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">Stock Count</label>
+              <label className="block text-sm font-medium text-gray-700 mb-1">
+                Stock Quantity
+              </label>
               <input
                 type="number"
                 name="stockCount"
@@ -571,6 +586,15 @@ const ProductForm: React.FC<ProductFormProps> = ({ product, onSave, onCancel }) 
                 min="0"
                 className="w-full px-4 py-2.5 border border-gray-300 rounded-lg focus:ring-2 focus:ring-green-500 focus:border-green-500 outline-none text-sm"
               />
+              {formData.stockCount <= 0 ? (
+                <p className="text-xs text-red-600 mt-1 font-medium">
+                  0 units = Out of Stock on storefront
+                </p>
+              ) : formData.stockCount <= 5 ? (
+                <p className="text-xs text-amber-600 mt-1 font-medium">
+                  Low stock alert threshold (5 or fewer)
+                </p>
+              ) : null}
             </div>
 
             {/* In Stock Toggle */}

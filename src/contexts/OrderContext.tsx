@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
 import {
   CartItem,
   Address,
@@ -8,11 +8,19 @@ import {
   ReturnRequest,
   ReturnRequestStatus,
   DeliveryMethod,
+  RefundStatus,
 } from '../types';
 import { saveToStorage, loadFromStorage, STORAGE_KEYS } from '../utils/storage';
 import { generateId } from '../utils/format';
-import { formatEstimatedDeliveryWindow } from '../utils/shipping';
+import { formatEstimatedDeliveryWindow, getPincodeValidationError } from '../utils/shipping';
+import {
+  canCancelOrder,
+  evaluateReturnEligibility,
+  isUnpaidCodOrder,
+  shouldInitiateCancellationRefund,
+} from '../utils/returns';
 import { useShipping } from './ShippingContext';
+import { useProducts } from './ProductContext';
 import {
   isSupabaseConfigured,
   getSupabaseClient,
@@ -20,6 +28,7 @@ import {
   upsertSupabaseOrder,
   updateSupabaseOrder,
   updateSupabaseOrderStatus,
+  validateAndCreateSupabaseOrder,
 } from '../services/supabase';
 
 /* ------------------------------------------------------------------ */
@@ -30,6 +39,14 @@ export interface SubmitReturnPayload {
   requestType: 'return-refund' | 'refund-only';
   reason: string;
   comments?: string;
+}
+
+export interface ResolveReturnOptions {
+  adminNote?: string;
+  rejectionReason?: string;
+  refundReference?: string;
+  restockItems?: boolean;
+  confirmRefund?: boolean;
 }
 
 interface OrderContextValue {
@@ -43,6 +60,11 @@ interface OrderContextValue {
     customerEmail?: string,
     shippingMethod?: DeliveryMethod
   ) => Promise<Order>;
+  cancelOrder: (
+    orderId: string,
+    reason: string,
+    cancelledBy?: 'customer' | 'admin'
+  ) => Promise<Order>;
   getOrdersByUser: (userId: string) => Order[];
   getAllOrders: () => Order[];
   updateOrderStatus: (orderId: string, status: OrderStatus) => Promise<void>;
@@ -51,8 +73,9 @@ interface OrderContextValue {
   resolveReturnRequest: (
     orderId: string,
     decision: Exclude<ReturnRequestStatus, 'pending'>,
-    adminNote?: string
+    noteOrOptions?: string | ResolveReturnOptions
   ) => Promise<void>;
+  confirmOrderRefund: (orderId: string, refundReference?: string) => Promise<void>;
   getOrder: (orderId: string) => Order | undefined;
 }
 
@@ -75,10 +98,16 @@ export const OrderProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     isPincodeSupported,
     isExpressSupportedForPincode,
   } = useShipping();
+  const { products, applyStockDeltas, refreshProducts } = useProducts();
   const [orders, setOrders] = useState<Order[]>(() =>
     sortOrdersNewest(loadFromStorage<Order[]>(STORAGE_KEYS.ORDERS, []))
   );
+  const ordersRef = useRef<Order[]>(orders);
   const [loading, setLoading] = useState<boolean>(isSupabaseConfigured());
+
+  useEffect(() => {
+    ordersRef.current = orders;
+  }, [orders]);
 
   const refreshOrders = useCallback(async () => {
     if (!isSupabaseConfigured()) {
@@ -100,6 +129,7 @@ export const OrderProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         }
 
         const merged = sortOrdersNewest([...cloudOrders, ...unsyncedLocal]);
+        ordersRef.current = merged;
         setOrders(merged);
         saveToStorage(STORAGE_KEYS.ORDERS, merged);
       }
@@ -165,10 +195,33 @@ export const OrderProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       customerEmail?: string,
       shippingMethod: DeliveryMethod = 'standard'
     ): Promise<Order> => {
+      if (!items || items.length === 0) {
+        throw new Error('Your cart is empty.');
+      }
+
+      const pinErr = getPincodeValidationError(address.pincode || '');
+      if (pinErr) {
+        throw new Error(pinErr);
+      }
+
       if (!isPincodeSupported(address.pincode)) {
         throw new Error(
           `Delivery is not available to PIN code ${address.pincode}. Please select a supported delivery PIN code.`
         );
+      }
+
+      // Validate live inventory locally first before hitting backend
+      for (const ci of items) {
+        const pid = ci.product.id;
+        const live = products.find((p) => p.id === pid) || ci.product;
+        const available = live.inStock === false ? 0 : Math.max(0, live.stockCount ?? 0);
+        if (available < ci.quantity) {
+          throw new Error(
+            available <= 0
+              ? `"${live.name}" is Out of Stock. Please remove it from your cart before placing the order.`
+              : `Insufficient stock for "${live.name}". Only ${available} unit(s) available.`
+          );
+        }
       }
 
       const effectiveMethod: DeliveryMethod =
@@ -187,13 +240,17 @@ export const OrderProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           : shippingConfig.estimatedDeliveryDays;
       const estimatedDeliveryDates = formatEstimatedDeliveryWindow(timeframe);
 
-      const orderItems: OrderItem[] = items.map((ci) => ({
-        productId: ci.product.id,
-        productName: ci.product.name,
-        productImage: ci.product.image,
-        price: ci.product.price,
-        quantity: ci.quantity,
-      }));
+      const orderItems: OrderItem[] = items.map((ci) => {
+        const live = products.find((p) => p.id === ci.product.id) || ci.product;
+        return {
+          productId: live.id,
+          productName: live.name,
+          productImage: live.image,
+          price: live.price,
+          quantity: ci.quantity,
+          category: live.category,
+        };
+      });
 
       const now = new Date().toISOString();
       const enrichedAddress: Address = {
@@ -218,6 +275,8 @@ export const OrderProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         total,
         status: 'confirmed' as OrderStatus,
         estimatedDelivery: `${estimatedDeliveryDates} (${timeframe})`,
+        stockRestored: false,
+        refundStatus: 'none',
         timeline: [
           {
             status: 'confirmed',
@@ -233,25 +292,124 @@ export const OrderProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         updatedAt: now,
       };
 
-      setOrders((prev) => {
-        const next = sortOrdersNewest([newOrder, ...prev]);
-        saveToStorage(STORAGE_KEYS.ORDERS, next);
-        return next;
-      });
+      const stockDeductions = orderItems.map((oi) => ({
+        productId: oi.productId,
+        delta: -oi.quantity,
+      }));
 
       if (isSupabaseConfigured()) {
-        await upsertSupabaseOrder(newOrder);
+        const backendRes = await validateAndCreateSupabaseOrder(
+          newOrder,
+          shippingConfig.supportedPincodes
+        );
+        if (!backendRes.ok) {
+          await refreshProducts();
+          throw new Error(backendRes.error || 'Order validation failed on server.');
+        }
+        // Backend already reserved stock atomically; sync local catalog immediately
+        await applyStockDeltas(stockDeductions, true);
+      } else {
+        await applyStockDeltas(stockDeductions, false);
       }
+
+      const nextOrders = sortOrdersNewest([newOrder, ...ordersRef.current]);
+      ordersRef.current = nextOrders;
+      setOrders(nextOrders);
+      saveToStorage(STORAGE_KEYS.ORDERS, nextOrders);
 
       return newOrder;
     },
     [
+      products,
+      applyStockDeltas,
+      refreshProducts,
       calculateShippingFee,
       isPincodeSupported,
       isExpressSupportedForPincode,
       shippingConfig.estimatedDeliveryDays,
       shippingConfig.expressDeliveryDays,
+      shippingConfig.supportedPincodes,
     ]
+  );
+
+  const cancelOrder = useCallback(
+    async (
+      orderId: string,
+      reason: string,
+      cancelledBy: 'customer' | 'admin' = 'customer'
+    ): Promise<Order> => {
+      const existing = ordersRef.current.find((o) => o.id === orderId);
+      if (!existing) {
+        throw new Error('Order not found.');
+      }
+      if (!canCancelOrder(existing)) {
+        throw new Error(
+          'This order can no longer be cancelled because it has already been shipped or closed.'
+        );
+      }
+      const trimmedReason = reason.trim();
+      if (!trimmedReason) {
+        throw new Error('Please provide a reason for cancellation.');
+      }
+
+      const now = new Date().toISOString();
+      const initiateRefund = shouldInitiateCancellationRefund(existing);
+      const nextPaymentStatus: Order['paymentStatus'] = initiateRefund
+        ? 'refund_initiated'
+        : existing.paymentStatus;
+      const nextRefundStatus: RefundStatus = initiateRefund
+        ? 'initiated'
+        : existing.paymentStatus === 'refunded'
+        ? 'completed'
+        : 'none';
+
+      const baseTimeline = (existing.timeline || []).filter((s) => s.status !== 'cancelled');
+      const nextTimeline = [
+        ...baseTimeline,
+        {
+          status: 'cancelled',
+          label: 'Order Cancelled',
+          timestamp: now,
+          completed: true,
+        },
+      ];
+
+      const shouldRestoreStock = !existing.stockRestored;
+      const updatedOrder: Order = {
+        ...existing,
+        status: 'cancelled',
+        cancelledAt: now,
+        cancellationReason: trimmedReason,
+        cancelledBy,
+        stockRestored: existing.stockRestored || shouldRestoreStock,
+        paymentStatus: nextPaymentStatus,
+        refundStatus: nextRefundStatus,
+        refundInitiatedAt: initiateRefund ? now : existing.refundInitiatedAt,
+        timeline: nextTimeline,
+        updatedAt: now,
+      };
+
+      const nextOrders = ordersRef.current.map((o) => (o.id === orderId ? updatedOrder : o));
+      ordersRef.current = nextOrders;
+      setOrders(nextOrders);
+      saveToStorage(STORAGE_KEYS.ORDERS, nextOrders);
+
+      if (shouldRestoreStock) {
+        await applyStockDeltas(
+          existing.items.map((item) => ({
+            productId: item.productId || item.id || '',
+            delta: item.quantity,
+          }))
+        );
+      }
+
+      if (isSupabaseConfigured()) {
+        await updateSupabaseOrder(updatedOrder);
+      }
+
+      return updatedOrder;
+    },
+    [applyStockDeltas]
   );
 
   const getOrdersByUser = useCallback(
@@ -261,68 +419,95 @@ export const OrderProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
   const getAllOrders = useCallback(() => orders, [orders]);
 
-  const updateOrderStatus = useCallback(async (orderId: string, status: OrderStatus) => {
-    const now = new Date().toISOString();
-    let updatedOrderObj: Order | undefined;
-
-    setOrders((prev) => {
-      const next = prev.map((o) => {
-        if (o.id !== orderId) return o;
-        const stepOrder = ['confirmed', 'processing', 'shipped', 'delivered'];
-        const targetIdx =
-          status === 'out-for-delivery' ? 2 : stepOrder.indexOf(status);
-
-        const nextTimeline = (o.timeline || []).map((step) => {
-          const stepIdx = stepOrder.indexOf(step.status);
-          if (targetIdx >= 0 && stepIdx >= 0 && stepIdx <= targetIdx) {
-            return {
-              ...step,
-              completed: true,
-              timestamp: step.timestamp || now,
-            };
-          }
-          return step;
-        });
-
-        updatedOrderObj = {
-          ...o,
-          status,
-          timeline: nextTimeline.length > 0 ? nextTimeline : o.timeline,
-          updatedAt: now,
-        };
-        return updatedOrderObj;
-      });
-      saveToStorage(STORAGE_KEYS.ORDERS, next);
-      return next;
-    });
-
-    if (isSupabaseConfigured()) {
-      if (updatedOrderObj) {
-        await updateSupabaseOrder(updatedOrderObj);
-      } else {
-        await updateSupabaseOrderStatus(orderId, status);
+  const updateOrderStatus = useCallback(
+    async (orderId: string, status: OrderStatus) => {
+      const existing = ordersRef.current.find((o) => o.id === orderId);
+      if (!existing) {
+        if (isSupabaseConfigured()) {
+          await updateSupabaseOrderStatus(orderId, status);
+        }
+        return;
       }
-    }
-  }, []);
+
+      if (status === 'cancelled' && existing.status !== 'cancelled') {
+        await cancelOrder(
+          orderId,
+          existing.cancellationReason || 'Cancelled by administrator',
+          'admin'
+        );
+        return;
+      }
+
+      const now = new Date().toISOString();
+      const stepOrder = ['confirmed', 'processing', 'shipped', 'delivered'];
+      const targetIdx = status === 'out-for-delivery' ? 2 : stepOrder.indexOf(status);
+
+      const nextTimeline = (existing.timeline || []).map((step) => {
+        const stepIdx = stepOrder.indexOf(step.status);
+        if (targetIdx >= 0 && stepIdx >= 0 && stepIdx <= targetIdx) {
+          return {
+            ...step,
+            completed: true,
+            timestamp: step.timestamp || now,
+          };
+        }
+        return step;
+      });
+
+      const updatedOrderObj: Order = {
+        ...existing,
+        status,
+        deliveredAt: status === 'delivered' ? existing.deliveredAt || now : existing.deliveredAt,
+        timeline: nextTimeline.length > 0 ? nextTimeline : existing.timeline,
+        updatedAt: now,
+      };
+
+      const nextOrders = ordersRef.current.map((o) => (o.id === orderId ? updatedOrderObj : o));
+      ordersRef.current = nextOrders;
+      setOrders(nextOrders);
+      saveToStorage(STORAGE_KEYS.ORDERS, nextOrders);
+
+      if (isSupabaseConfigured()) {
+        await updateSupabaseOrder(updatedOrderObj);
+      }
+    },
+    [cancelOrder]
+  );
 
   const updatePaymentStatus = useCallback(
     async (orderId: string, paymentStatus: Order['paymentStatus']) => {
       const now = new Date().toISOString();
-      let currentStatus: OrderStatus = 'confirmed';
-      setOrders((prev) => {
-        const next = prev.map((o) => {
-          if (o.id === orderId) {
-            currentStatus = o.status;
-            return { ...o, paymentStatus, updatedAt: now };
-          }
-          return o;
-        });
-        saveToStorage(STORAGE_KEYS.ORDERS, next);
-        return next;
-      });
+      const existing = ordersRef.current.find((o) => o.id === orderId);
+      if (!existing) {
+        if (isSupabaseConfigured()) {
+          await updateSupabaseOrderStatus(orderId, 'confirmed', paymentStatus);
+        }
+        return;
+      }
+
+      const nextRefundStatus: RefundStatus | undefined =
+        paymentStatus === 'refunded'
+          ? 'completed'
+          : paymentStatus === 'refund_initiated'
+          ? 'initiated'
+          : existing.refundStatus;
+
+      const updatedOrderObj: Order = {
+        ...existing,
+        paymentStatus,
+        refundStatus: nextRefundStatus,
+        refundConfirmedAt:
+          paymentStatus === 'refunded' ? existing.refundConfirmedAt || now : existing.refundConfirmedAt,
+        updatedAt: now,
+      };
+
+      const nextOrders = ordersRef.current.map((o) => (o.id === orderId ? updatedOrderObj : o));
+      ordersRef.current = nextOrders;
+      setOrders(nextOrders);
+      saveToStorage(STORAGE_KEYS.ORDERS, nextOrders);
 
       if (isSupabaseConfigured()) {
-        await updateSupabaseOrderStatus(orderId, currentStatus, paymentStatus);
+        await updateSupabaseOrder(updatedOrderObj);
       }
     },
     []
@@ -330,91 +515,216 @@ export const OrderProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
   const submitReturnRequest = useCallback(
     async (orderId: string, payload: SubmitReturnPayload): Promise<ReturnRequest | null> => {
+      const existing = ordersRef.current.find((o) => o.id === orderId);
+      if (!existing) {
+        throw new Error('Order not found.');
+      }
+
+      const eligibility = evaluateReturnEligibility(existing, products);
+      if (!eligibility.eligible) {
+        throw new Error(eligibility.reason || 'This order is not eligible for return or refund.');
+      }
+
       const now = new Date().toISOString();
-      let createdReq: ReturnRequest | null = null;
-      let updatedOrderObj: Order | undefined;
+      const addr = existing.address || existing.shippingAddress;
+      const createdReq: ReturnRequest = {
+        id: `RET-${generateId().toUpperCase()}`,
+        orderId: existing.id,
+        userId: existing.userId,
+        customerName: addr?.name || 'Customer',
+        customerPhone: addr?.phone || 'N/A',
+        customerEmail: existing.customerEmail || addr?.email,
+        requestType: payload.requestType,
+        reason: payload.reason,
+        comments: payload.comments?.trim() || undefined,
+        refundAmount: eligibility.refundableAmount,
+        items: eligibility.eligibleItems,
+        status: 'pending',
+        refundStatus: 'none',
+        restocked: false,
+        createdAt: now,
+        updatedAt: now,
+      };
 
-      setOrders((prev) => {
-        const next = prev.map((o) => {
-          if (o.id !== orderId) return o;
-          const addr = o.address || o.shippingAddress;
-          createdReq = {
-            id: `RET-${generateId().toUpperCase()}`,
-            orderId: o.id,
-            userId: o.userId,
-            customerName: addr?.name || 'Customer',
-            customerPhone: addr?.phone || 'N/A',
-            customerEmail: o.customerEmail || addr?.email,
-            requestType: payload.requestType,
-            reason: payload.reason,
-            comments: payload.comments?.trim() || undefined,
-            refundAmount: o.total,
-            items: o.items,
-            status: 'pending',
-            createdAt: now,
-            updatedAt: now,
-          };
-          updatedOrderObj = {
-            ...o,
-            status: 'return-requested',
-            returnRequest: createdReq,
-            updatedAt: now,
-          };
-          return updatedOrderObj;
-        });
-        saveToStorage(STORAGE_KEYS.ORDERS, next);
-        return next;
-      });
+      const updatedOrderObj: Order = {
+        ...existing,
+        status: 'return-requested',
+        returnRequest: createdReq,
+        updatedAt: now,
+      };
 
-      if (isSupabaseConfigured() && updatedOrderObj) {
+      const nextOrders = ordersRef.current.map((o) => (o.id === orderId ? updatedOrderObj : o));
+      ordersRef.current = nextOrders;
+      setOrders(nextOrders);
+      saveToStorage(STORAGE_KEYS.ORDERS, nextOrders);
+
+      if (isSupabaseConfigured()) {
         await updateSupabaseOrder(updatedOrderObj);
       }
 
       return createdReq;
     },
-    []
+    [products]
   );
 
   const resolveReturnRequest = useCallback(
     async (
       orderId: string,
       decision: Exclude<ReturnRequestStatus, 'pending'>,
-      adminNote?: string
+      noteOrOptions?: string | ResolveReturnOptions
     ) => {
+      const existing = ordersRef.current.find((o) => o.id === orderId);
+      if (!existing || !existing.returnRequest) {
+        throw new Error('Return request not found.');
+      }
+
+      const options: ResolveReturnOptions =
+        typeof noteOrOptions === 'string' ? { adminNote: noteOrOptions } : noteOrOptions || {};
+
+      const cleanNote = options.adminNote?.trim();
+      const cleanRejectionReason = (options.rejectionReason ?? cleanNote ?? '').trim();
+
+      if (decision === 'rejected' && !cleanRejectionReason) {
+        throw new Error('Please provide a reason for rejecting this return request.');
+      }
+
+      if (
+        (decision === 'refund-initiated' || decision === 'refunded') &&
+        isUnpaidCodOrder(existing)
+      ) {
+        throw new Error(
+          'Refunds cannot be processed for unpaid Cash on Delivery orders until payment is collected.'
+        );
+      }
+
+      if (decision === 'refunded' && options.confirmRefund === false) {
+        throw new Error('Refund cannot be marked completed without payout confirmation.');
+      }
+
       const now = new Date().toISOString();
-      let updatedOrderObj: Order | undefined;
+      const prevReq = existing.returnRequest;
 
-      setOrders((prev) => {
-        const next = prev.map((o) => {
-          if (o.id !== orderId || !o.returnRequest) return o;
-          const nextOrderStatus: OrderStatus =
-            decision === 'approved'
-              ? 'return-approved'
-              : decision === 'rejected'
-              ? 'return-rejected'
-              : 'returned';
-          const nextPaymentStatus: Order['paymentStatus'] =
-            decision === 'refunded' ? 'refunded' : o.paymentStatus;
+      const nextOrderStatus: OrderStatus =
+        decision === 'approved'
+          ? 'return-approved'
+          : decision === 'rejected'
+          ? 'return-rejected'
+          : decision === 'refund-initiated'
+          ? 'return-approved'
+          : 'returned';
 
-          updatedOrderObj = {
-            ...o,
-            status: nextOrderStatus,
-            paymentStatus: nextPaymentStatus,
-            returnRequest: {
-              ...o.returnRequest,
-              status: decision,
-              adminNote: adminNote?.trim() || o.returnRequest.adminNote,
+      const nextPaymentStatus: Order['paymentStatus'] =
+        decision === 'refunded'
+          ? 'refunded'
+          : decision === 'refund-initiated'
+          ? 'refund_initiated'
+          : existing.paymentStatus;
+
+      const nextRefundStatus: RefundStatus =
+        decision === 'refunded'
+          ? 'completed'
+          : decision === 'refund-initiated'
+          ? 'initiated'
+          : prevReq.refundStatus || existing.refundStatus || 'none';
+
+      const shouldRestock =
+        Boolean(options.restockItems) &&
+        !prevReq.restocked &&
+        (decision === 'approved' || decision === 'refund-initiated' || decision === 'refunded');
+
+      const updatedOrderObj: Order = {
+        ...existing,
+        status: nextOrderStatus,
+        paymentStatus: nextPaymentStatus,
+        refundStatus: nextRefundStatus,
+        refundReference: options.refundReference?.trim() || existing.refundReference,
+        refundInitiatedAt:
+          decision === 'refund-initiated'
+            ? existing.refundInitiatedAt || now
+            : existing.refundInitiatedAt,
+        refundConfirmedAt:
+          decision === 'refunded' ? now : existing.refundConfirmedAt,
+        returnRequest: {
+          ...prevReq,
+          status: decision,
+          adminNote:
+            cleanNote ||
+            (decision === 'rejected' ? cleanRejectionReason : prevReq.adminNote),
+          rejectionReason:
+            decision === 'rejected' ? cleanRejectionReason : prevReq.rejectionReason,
+          refundStatus: nextRefundStatus,
+          refundReference: options.refundReference?.trim() || prevReq.refundReference,
+          refundInitiatedAt:
+            decision === 'refund-initiated'
+              ? prevReq.refundInitiatedAt || now
+              : prevReq.refundInitiatedAt,
+          refundConfirmedAt:
+            decision === 'refunded' ? now : prevReq.refundConfirmedAt,
+          restocked: prevReq.restocked || shouldRestock,
+          updatedAt: now,
+        },
+        updatedAt: now,
+      };
+
+      const nextOrders = ordersRef.current.map((o) => (o.id === orderId ? updatedOrderObj : o));
+      ordersRef.current = nextOrders;
+      setOrders(nextOrders);
+      saveToStorage(STORAGE_KEYS.ORDERS, nextOrders);
+
+      if (shouldRestock) {
+        await applyStockDeltas(
+          prevReq.items.map((item) => ({
+            productId: item.productId || item.id || '',
+            delta: item.quantity,
+          }))
+        );
+      }
+
+      if (isSupabaseConfigured()) {
+        await updateSupabaseOrder(updatedOrderObj);
+      }
+    },
+    [applyStockDeltas]
+  );
+
+  const confirmOrderRefund = useCallback(
+    async (orderId: string, refundReference?: string) => {
+      const existing = ordersRef.current.find((o) => o.id === orderId);
+      if (!existing) {
+        throw new Error('Order not found.');
+      }
+      if (isUnpaidCodOrder(existing)) {
+        throw new Error('Cannot complete refund on an unpaid Cash on Delivery order.');
+      }
+
+      const now = new Date().toISOString();
+      const ref = refundReference?.trim() || existing.refundReference || undefined;
+      const updatedOrderObj: Order = {
+        ...existing,
+        status: existing.returnRequest ? 'returned' : existing.status,
+        paymentStatus: 'refunded',
+        refundStatus: 'completed',
+        refundReference: ref,
+        refundConfirmedAt: now,
+        returnRequest: existing.returnRequest
+          ? {
+              ...existing.returnRequest,
+              status: 'refunded',
+              refundStatus: 'completed',
+              refundReference: ref || existing.returnRequest.refundReference,
+              refundConfirmedAt: now,
               updatedAt: now,
-            },
-            updatedAt: now,
-          };
-          return updatedOrderObj;
-        });
-        saveToStorage(STORAGE_KEYS.ORDERS, next);
-        return next;
-      });
+            }
+          : undefined,
+        updatedAt: now,
+      };
 
-      if (isSupabaseConfigured() && updatedOrderObj) {
+      const nextOrders = ordersRef.current.map((o) => (o.id === orderId ? updatedOrderObj : o));
+      ordersRef.current = nextOrders;
+      setOrders(nextOrders);
+      saveToStorage(STORAGE_KEYS.ORDERS, nextOrders);
+
+      if (isSupabaseConfigured()) {
         await updateSupabaseOrder(updatedOrderObj);
       }
     },
@@ -431,12 +741,14 @@ export const OrderProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     loading,
     refreshOrders,
     createOrder,
+    cancelOrder,
     getOrdersByUser,
     getAllOrders,
     updateOrderStatus,
     updatePaymentStatus,
     submitReturnRequest,
     resolveReturnRequest,
+    confirmOrderRefund,
     getOrder,
   };
 

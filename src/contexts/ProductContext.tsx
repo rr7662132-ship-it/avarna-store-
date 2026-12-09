@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
 import { Product, Category } from '../types';
 import { saveToStorage, loadFromStorage, STORAGE_KEYS } from '../utils/storage';
 import { generateId } from '../utils/format';
@@ -7,11 +7,20 @@ import { categories as defaultCategories } from '../data/categories';
 import {
   isSupabaseConfigured,
   getSupabaseClient,
-  supabase,
   getSupabaseProducts,
   upsertSupabaseProduct,
   deleteSupabaseProduct,
+  adjustSupabaseProductsStock,
 } from '../services/supabase';
+
+function normalizeProductStock(product: Product): Product {
+  const safeStock = Math.max(0, Math.floor(Number(product.stockCount ?? 0)));
+  return {
+    ...product,
+    stockCount: safeStock,
+    inStock: safeStock > 0 && product.inStock !== false,
+  };
+}
 
 /* ------------------------------------------------------------------ */
 /*  Types                                                              */
@@ -21,6 +30,11 @@ interface ProductContextValue {
   products: Product[];
   categories: Category[];
   loading: boolean;
+  refreshProducts: () => Promise<void>;
+  applyStockDeltas: (
+    deltas: Array<{ productId: string; delta: number }>,
+    skipCloudSync?: boolean
+  ) => Promise<void>;
   addProduct: (product: Omit<Product, 'id' | 'createdAt' | 'rating' | 'reviewCount'>) => void;
   updateProduct: (id: string, updates: Partial<Product>) => void;
   deleteProduct: (id: string) => void;
@@ -43,10 +57,15 @@ const ProductContext = createContext<ProductContextValue | undefined>(undefined)
 
 export const ProductProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [products, setProducts] = useState<Product[]>([]);
+  const productsRef = useRef<Product[]>([]);
   const [categories, setCategories] = useState<Category[]>(() => {
     return loadFromStorage<Category[]>('avarna_categories', defaultCategories);
   });
   const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    productsRef.current = products;
+  }, [products]);
 
   // Persist categories whenever updated
   useEffect(() => {
@@ -54,6 +73,25 @@ export const ProductProvider: React.FC<{ children: React.ReactNode }> = ({ child
       saveToStorage('avarna_categories', categories);
     }
   }, [categories]);
+
+  const refreshProducts = useCallback(async () => {
+    if (isSupabaseConfigured()) {
+      const cloudProducts = await getSupabaseProducts();
+      if (cloudProducts && cloudProducts.length > 0) {
+        const normalized = cloudProducts.map(normalizeProductStock);
+        productsRef.current = normalized;
+        setProducts(normalized);
+        saveToStorage(STORAGE_KEYS.PRODUCTS, normalized);
+        return;
+      }
+    }
+    const stored = loadFromStorage<Product[] | null>(STORAGE_KEYS.PRODUCTS, null);
+    if (stored && stored.length > 0) {
+      const normalized = stored.map(normalizeProductStock);
+      productsRef.current = normalized;
+      setProducts(normalized);
+    }
+  }, []);
 
   // Initialize products from Supabase (if configured) or localStorage
   useEffect(() => {
@@ -63,14 +101,16 @@ export const ProductProvider: React.FC<{ children: React.ReactNode }> = ({ child
       if (isSupabaseConfigured()) {
         const cloudProducts = await getSupabaseProducts();
         if (cloudProducts && cloudProducts.length > 0 && isMounted) {
-          setProducts(cloudProducts);
-          saveToStorage(STORAGE_KEYS.PRODUCTS, cloudProducts);
+          const normalized = cloudProducts.map(normalizeProductStock);
+          productsRef.current = normalized;
+          setProducts(normalized);
+          saveToStorage(STORAGE_KEYS.PRODUCTS, normalized);
           setLoading(false);
           return;
         } else if (isMounted && defaultProducts.length > 0) {
           // Seed initial products to Supabase if table is empty
           for (const p of defaultProducts) {
-            await upsertSupabaseProduct(p);
+            await upsertSupabaseProduct(normalizeProductStock(p));
           }
         }
       }
@@ -78,17 +118,43 @@ export const ProductProvider: React.FC<{ children: React.ReactNode }> = ({ child
       // Fallback to local storage or defaults
       const stored = loadFromStorage<Product[] | null>(STORAGE_KEYS.PRODUCTS, null);
       if (stored && stored.length > 0) {
-        if (isMounted) setProducts(stored);
-      } else {
+        const normalized = stored.map(normalizeProductStock);
         if (isMounted) {
-          setProducts(defaultProducts);
-          saveToStorage(STORAGE_KEYS.PRODUCTS, defaultProducts);
+          productsRef.current = normalized;
+          setProducts(normalized);
+        }
+      } else {
+        const normalized = defaultProducts.map(normalizeProductStock);
+        if (isMounted) {
+          productsRef.current = normalized;
+          setProducts(normalized);
+          saveToStorage(STORAGE_KEYS.PRODUCTS, normalized);
         }
       }
       if (isMounted) setLoading(false);
     }
 
     initProducts();
+
+    const handleStorage = (e: StorageEvent) => {
+      if (e.key === STORAGE_KEYS.PRODUCTS && e.newValue) {
+        try {
+          const parsed = (JSON.parse(e.newValue) as Product[]).map(normalizeProductStock);
+          productsRef.current = parsed;
+          setProducts(parsed);
+        } catch {
+          // ignore
+        }
+      }
+      if (e.key === 'avarna_categories' && e.newValue) {
+        try {
+          setCategories(JSON.parse(e.newValue) as Category[]);
+        } catch {
+          // ignore
+        }
+      }
+    };
+    window.addEventListener('storage', handleStorage);
 
     // Setup Realtime subscription if Supabase is connected
     const client = getSupabaseClient();
@@ -101,8 +167,10 @@ export const ProductProvider: React.FC<{ children: React.ReactNode }> = ({ child
           async () => {
             const updated = await getSupabaseProducts();
             if (updated && isMounted) {
-              setProducts(updated);
-              saveToStorage(STORAGE_KEYS.PRODUCTS, updated);
+              const normalized = updated.map(normalizeProductStock);
+              productsRef.current = normalized;
+              setProducts(normalized);
+              saveToStorage(STORAGE_KEYS.PRODUCTS, normalized);
             }
           }
         )
@@ -110,12 +178,14 @@ export const ProductProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
       return () => {
         isMounted = false;
+        window.removeEventListener('storage', handleStorage);
         client.removeChannel(channel);
       };
     }
 
     return () => {
       isMounted = false;
+      window.removeEventListener('storage', handleStorage);
     };
   }, []);
 
@@ -128,16 +198,54 @@ export const ProductProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   /* ---- Actions ---- */
 
+  const applyStockDeltas = useCallback(
+    async (deltas: Array<{ productId: string; delta: number }>, skipCloudSync = false) => {
+      if (deltas.length === 0) return;
+
+      const deltaMap = new Map<string, number>();
+      for (const { productId, delta } of deltas) {
+        if (!productId || !delta) continue;
+        deltaMap.set(productId, (deltaMap.get(productId) || 0) + delta);
+      }
+      if (deltaMap.size === 0) return;
+
+      const updated = productsRef.current.map((p) => {
+        const delta = deltaMap.get(p.id);
+        if (!delta) return p;
+        const nextStock = Math.max(0, (p.stockCount ?? 0) + delta);
+        return {
+          ...p,
+          stockCount: nextStock,
+          inStock: nextStock > 0,
+        };
+      });
+
+      productsRef.current = updated;
+      setProducts(updated);
+      saveToStorage(STORAGE_KEYS.PRODUCTS, updated);
+
+      if (!skipCloudSync && isSupabaseConfigured()) {
+        await adjustSupabaseProductsStock(
+          Array.from(deltaMap.entries()).map(([productId, delta]) => ({ productId, delta }))
+        );
+      }
+    },
+    []
+  );
+
   const addProduct = useCallback(
     (product: Omit<Product, 'id' | 'createdAt' | 'rating' | 'reviewCount'>) => {
-      const newProduct: Product = {
+      const newProduct = normalizeProductStock({
         ...product,
         id: generateId(),
         createdAt: new Date().toISOString(),
         rating: 0,
         reviewCount: 0,
-      };
-      setProducts((prev) => [...prev, newProduct]);
+      });
+      const updated = [...productsRef.current, newProduct];
+      productsRef.current = updated;
+      setProducts(updated);
+      saveToStorage(STORAGE_KEYS.PRODUCTS, updated);
       if (isSupabaseConfigured()) {
         upsertSupabaseProduct(newProduct);
       }
@@ -146,19 +254,24 @@ export const ProductProvider: React.FC<{ children: React.ReactNode }> = ({ child
   );
 
   const updateProduct = useCallback((id: string, updates: Partial<Product>) => {
-    setProducts((prev) => {
-      const updated = prev.map((p) => {
-        if (p.id === id) {
-          const merged = { ...p, ...updates };
-          if (isSupabaseConfigured()) {
-            upsertSupabaseProduct(merged);
-          }
-          return merged;
-        }
-        return p;
-      });
-      return updated;
+    let savedMerged: Product | undefined;
+    const updated = productsRef.current.map((p) => {
+      if (p.id !== id) return p;
+      const mergedRaw: Product = { ...p, ...updates };
+      // Auto-toggle inStock when admin adjusts stockCount directly without overriding inStock
+      if (updates.stockCount !== undefined && updates.inStock === undefined) {
+        mergedRaw.inStock = Number(updates.stockCount) > 0;
+      }
+      const merged = normalizeProductStock(mergedRaw);
+      savedMerged = merged;
+      return merged;
     });
+    productsRef.current = updated;
+    setProducts(updated);
+    saveToStorage(STORAGE_KEYS.PRODUCTS, updated);
+    if (savedMerged && isSupabaseConfigured()) {
+      upsertSupabaseProduct(savedMerged);
+    }
   }, []);
 
   const deleteProduct = useCallback((id: string) => {
@@ -257,6 +370,8 @@ export const ProductProvider: React.FC<{ children: React.ReactNode }> = ({ child
     products,
     categories,
     loading,
+    refreshProducts,
+    applyStockDeltas,
     addProduct,
     updateProduct,
     deleteProduct,

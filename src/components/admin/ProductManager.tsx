@@ -1,8 +1,9 @@
 import React, { useState, useMemo } from 'react';
 import { Link } from 'react-router-dom';
 import { useProducts } from '../../contexts/ProductContext';
+import { useToast } from '../common/Toast';
 import { formatPrice } from '../../utils/format';
-import { CategoryId, Product } from '../../types';
+import { Product } from '../../types';
 import { isSupabaseConfigured } from '../../services/supabase';
 import CloudSyncModal from './CloudSyncModal';
 import {
@@ -17,18 +18,31 @@ import {
   ChevronRight,
   Filter,
   Cloud,
+  Check,
 } from 'lucide-react';
 
 const ITEMS_PER_PAGE = 10;
 
 const ProductManager: React.FC = () => {
-  const { products, categories, deleteProduct } = useProducts();
+  const { products, categories, deleteProduct, updateProduct } = useProducts();
+  const { showToast } = useToast();
   const [searchQuery, setSearchQuery] = useState('');
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
+  const [stockFilter, setStockFilter] = useState<'all' | 'low-stock' | 'out-of-stock'>('all');
   const [currentPage, setCurrentPage] = useState(1);
   const [deleteModal, setDeleteModal] = useState<Product | null>(null);
   const [cloudSyncModalOpen, setCloudSyncModalOpen] = useState(false);
+  const [stockDrafts, setStockDrafts] = useState<Record<string, number>>({});
   const isCloudActive = isSupabaseConfigured();
+
+  const lowStockCount = useMemo(
+    () => products.filter((p) => (p.stockCount ?? 0) > 0 && (p.stockCount ?? 0) <= 5).length,
+    [products]
+  );
+  const outOfStockCount = useMemo(
+    () => products.filter((p) => (p.stockCount ?? 0) <= 0 || !p.inStock).length,
+    [products]
+  );
 
   // Filter and search products
   const filteredProducts = useMemo(() => {
@@ -38,9 +52,35 @@ const ProductManager: React.FC = () => {
         product.description.toLowerCase().includes(searchQuery.toLowerCase());
       const matchesCategory =
         categoryFilter === 'all' || product.category === categoryFilter;
-      return matchesSearch && matchesCategory;
+      const qty = product.stockCount ?? 0;
+      const matchesStock =
+        stockFilter === 'all' ||
+        (stockFilter === 'out-of-stock' && (qty <= 0 || !product.inStock)) ||
+        (stockFilter === 'low-stock' && qty <= 5);
+      return matchesSearch && matchesCategory && matchesStock;
     });
-  }, [products, searchQuery, categoryFilter]);
+  }, [products, searchQuery, categoryFilter, stockFilter]);
+
+  const handleSaveInlineStock = (product: Product) => {
+    const rawDraft = stockDrafts[product.id];
+    const nextQty = Math.max(
+      0,
+      Math.floor(rawDraft !== undefined ? rawDraft : product.stockCount ?? 0)
+    );
+    updateProduct(product.id, {
+      stockCount: nextQty,
+      inStock: nextQty > 0,
+    });
+    setStockDrafts((prev) => {
+      const next = { ...prev };
+      delete next[product.id];
+      return next;
+    });
+    showToast(
+      `Updated stock for "${product.name}" to ${nextQty} (${nextQty > 0 ? 'In Stock' : 'Out of Stock'}).`,
+      'success'
+    );
+  };
 
   // Pagination
   const totalPages = Math.ceil(filteredProducts.length / ITEMS_PER_PAGE);
@@ -93,6 +133,47 @@ const ProductManager: React.FC = () => {
         </div>
       </div>
 
+      {/* Low Stock & Out-of-Stock Alert Banner */}
+      {(lowStockCount > 0 || outOfStockCount > 0) && (
+        <div className="bg-amber-50 border border-amber-200 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-start gap-3">
+            <AlertTriangle className="w-5 h-5 text-amber-600 flex-shrink-0 mt-0.5" />
+            <div className="text-xs sm:text-sm text-amber-900">
+              <p className="font-bold">Inventory Attention Needed</p>
+              <p className="text-amber-800 mt-0.5">
+                {outOfStockCount > 0 && (
+                  <span className="font-semibold text-red-700">
+                    {outOfStockCount} out-of-stock product{outOfStockCount === 1 ? '' : 's'}
+                  </span>
+                )}
+                {outOfStockCount > 0 && lowStockCount > 0 && ' • '}
+                {lowStockCount > 0 && (
+                  <span>
+                    {lowStockCount} low-stock product{lowStockCount === 1 ? '' : 's'} (≤ 5 units left)
+                  </span>
+                )}
+              </p>
+            </div>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setStockFilter(stockFilter === 'low-stock' ? 'all' : 'low-stock');
+                setCurrentPage(1);
+              }}
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors ${
+                stockFilter === 'low-stock'
+                  ? 'bg-amber-700 text-white border-amber-700'
+                  : 'bg-white text-amber-900 border-amber-300 hover:bg-amber-100'
+              }`}
+            >
+              {stockFilter === 'low-stock' ? 'Show All Products' : 'Filter Low / Out of Stock'}
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Search & Filters */}
       <div className="flex flex-col sm:flex-row gap-3">
         <div className="relative flex-1">
@@ -126,6 +207,18 @@ const ProductManager: React.FC = () => {
             ))}
           </select>
         </div>
+        <select
+          value={stockFilter}
+          onChange={(e) => {
+            setStockFilter(e.target.value as 'all' | 'low-stock' | 'out-of-stock');
+            setCurrentPage(1);
+          }}
+          className="px-3.5 py-2.5 border border-gray-300 rounded-lg focus:ring-2 focus:ring-green-500 focus:border-green-500 outline-none text-sm bg-white"
+        >
+          <option value="all">All Stock Levels</option>
+          <option value="low-stock">Low / Out of Stock (≤ 5)</option>
+          <option value="out-of-stock">Out of Stock Only (0)</option>
+        </select>
       </div>
 
       {/* Products Table (Desktop) */}
@@ -181,21 +274,66 @@ const ProductManager: React.FC = () => {
                           {formatPrice(product.price)}
                         </td>
                         <td className="px-6 py-4">
-                          <span
-                            className={`font-medium ${
-                              (product.stockCount ?? 0) < 5
-                                ? 'text-red-600'
-                                : 'text-gray-900'
-                            }`}
-                          >
-                            {product.stockCount ?? 0}
-                          </span>
+                          {(() => {
+                            const savedQty = product.stockCount ?? 0;
+                            const draftQty =
+                              stockDrafts[product.id] !== undefined
+                                ? stockDrafts[product.id]
+                                : savedQty;
+                            const isDirty = draftQty !== savedQty;
+                            return (
+                              <div className="flex items-center gap-1.5">
+                                <input
+                                  type="number"
+                                  min={0}
+                                  value={draftQty}
+                                  onChange={(e) =>
+                                    setStockDrafts((prev) => ({
+                                      ...prev,
+                                      [product.id]: Math.max(0, parseInt(e.target.value, 10) || 0),
+                                    }))
+                                  }
+                                  onKeyDown={(e) => {
+                                    if (e.key === 'Enter') {
+                                      e.preventDefault();
+                                      handleSaveInlineStock(product);
+                                    }
+                                  }}
+                                  className={`w-20 px-2.5 py-1 text-sm border rounded-lg outline-none focus:ring-2 focus:ring-green-500 ${
+                                    draftQty <= 0
+                                      ? 'border-red-300 text-red-700 bg-red-50'
+                                      : draftQty <= 5
+                                      ? 'border-amber-300 text-amber-800 bg-amber-50'
+                                      : 'border-gray-300 text-gray-900 bg-white'
+                                  }`}
+                                  aria-label={`Stock quantity for ${product.name}`}
+                                />
+                                {isDirty && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleSaveInlineStock(product)}
+                                    className="inline-flex items-center gap-1 px-2 py-1 bg-green-700 hover:bg-green-800 text-white rounded-lg text-xs font-semibold transition-colors"
+                                    title="Save stock quantity"
+                                  >
+                                    <Check className="w-3.5 h-3.5" />
+                                    Save
+                                  </button>
+                                )}
+                              </div>
+                            );
+                          })()}
                         </td>
                         <td className="px-6 py-4">
-                          {product.inStock ? (
-                            <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-green-100 text-green-800">
-                              In Stock
-                            </span>
+                          {product.inStock && (product.stockCount ?? 0) > 0 ? (
+                            (product.stockCount ?? 0) <= 5 ? (
+                              <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-amber-100 text-amber-800">
+                                Low Stock
+                              </span>
+                            ) : (
+                              <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-green-100 text-green-800">
+                                In Stock
+                              </span>
+                            )
                           ) : (
                             <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-red-100 text-red-800">
                               Out of Stock
@@ -254,11 +392,46 @@ const ProductManager: React.FC = () => {
                           Stock: {product.stockCount ?? 0}
                         </span>
                       </div>
+                      <div className="flex flex-wrap items-center gap-2 mt-2">
+                        <label className="text-xs text-gray-500">Stock:</label>
+                        <input
+                          type="number"
+                          min={0}
+                          value={
+                            stockDrafts[product.id] !== undefined
+                              ? stockDrafts[product.id]
+                              : product.stockCount ?? 0
+                          }
+                          onChange={(e) =>
+                            setStockDrafts((prev) => ({
+                              ...prev,
+                              [product.id]: Math.max(0, parseInt(e.target.value, 10) || 0),
+                            }))
+                          }
+                          className="w-20 px-2 py-1 text-xs border border-gray-300 rounded-lg outline-none focus:ring-2 focus:ring-green-500"
+                        />
+                        {stockDrafts[product.id] !== undefined &&
+                          stockDrafts[product.id] !== (product.stockCount ?? 0) && (
+                            <button
+                              type="button"
+                              onClick={() => handleSaveInlineStock(product)}
+                              className="px-2.5 py-1 bg-green-700 text-white rounded-lg text-xs font-semibold"
+                            >
+                              Save
+                            </button>
+                          )}
+                      </div>
                       <div className="mt-2">
-                        {product.inStock ? (
-                          <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-green-100 text-green-800">
-                            In Stock
-                          </span>
+                        {product.inStock && (product.stockCount ?? 0) > 0 ? (
+                          (product.stockCount ?? 0) <= 5 ? (
+                            <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-amber-100 text-amber-800">
+                              Low Stock
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-green-100 text-green-800">
+                              In Stock
+                            </span>
+                          )
                         ) : (
                           <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-red-100 text-red-800">
                             Out of Stock

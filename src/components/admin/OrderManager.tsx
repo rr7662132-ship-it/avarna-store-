@@ -40,6 +40,7 @@ const paymentStatuses: Array<Order['paymentStatus']> = [
   'pending',
   'completed',
   'failed',
+  'refund_initiated',
   'refunded',
 ];
 
@@ -69,7 +70,14 @@ const getPaymentMethodLabel = (method: string): string => {
 };
 
 const OrderManager: React.FC = () => {
-  const { orders, loading, refreshOrders, updateOrderStatus, updatePaymentStatus } = useOrders();
+  const {
+    orders,
+    loading,
+    refreshOrders,
+    updateOrderStatus,
+    updatePaymentStatus,
+    confirmOrderRefund,
+  } = useOrders();
   const { products } = useProducts();
   const [searchParams] = useSearchParams();
 
@@ -270,9 +278,17 @@ const OrderManager: React.FC = () => {
                             <p className="text-[11px] font-medium text-gray-500 mb-1">
                               {getPaymentMethodLabel(order.paymentMethod)}
                             </p>
-                            <p className="text-[11px] font-medium text-green-700 mb-1.5">
-                              {getDeliveryMethodLabel(order.shippingMethod)}
+                            <p className="text-[11px] font-medium text-green-700 mb-1">
+                              {getDeliveryMethodLabel(order.shippingMethod)} •{' '}
+                              {(order.shippingCost ?? order.shipping) === 0
+                                ? 'FREE'
+                                : formatPrice(order.shippingCost ?? order.shipping ?? 0)}
                             </p>
+                            {(order.address?.pincode || order.shippingAddress?.pincode) && (
+                              <p className="text-[11px] font-mono text-gray-500 mb-1.5">
+                                PIN: {order.address?.pincode || order.shippingAddress?.pincode}
+                              </p>
+                            )}
                             <select
                               value={order.paymentStatus || 'pending'}
                               onChange={(e) =>
@@ -337,6 +353,7 @@ const OrderManager: React.FC = () => {
                               <OrderDetail
                                 order={order}
                                 getProductById={getProductById}
+                                onConfirmRefund={confirmOrderRefund}
                                 onClose={() => setExpandedOrder(null)}
                               />
                             </td>
@@ -465,6 +482,7 @@ const OrderManager: React.FC = () => {
                       <OrderDetail
                         order={order}
                         getProductById={getProductById}
+                        onConfirmRefund={confirmOrderRefund}
                         onClose={() => setExpandedOrder(null)}
                       />
                     </div>
@@ -483,12 +501,40 @@ const OrderManager: React.FC = () => {
 interface OrderDetailProps {
   order: Order;
   getProductById: (id: string) => any;
+  onConfirmRefund: (orderId: string, refundReference?: string) => Promise<void>;
   onClose: () => void;
 }
 
-const OrderDetail: React.FC<OrderDetailProps> = ({ order, getProductById, onClose }) => {
+const OrderDetail: React.FC<OrderDetailProps> = ({
+  order,
+  getProductById,
+  onConfirmRefund,
+  onClose,
+}) => {
   const addr = order.address || order.shippingAddress;
   const contactEmail = order.customerEmail || addr?.email;
+  const shippingCharge = order.shippingCost ?? order.shipping ?? 0;
+  const [refundRef, setRefundRef] = useState(order.refundReference || '');
+  const [confirmChecked, setConfirmChecked] = useState(false);
+  const [confirmingRefund, setConfirmingRefund] = useState(false);
+  const [refundError, setRefundError] = useState('');
+
+  const handleConfirmRefundClick = async () => {
+    if (!confirmChecked) {
+      setRefundError('Please check the confirmation box after verifying actual payout completion.');
+      return;
+    }
+    setConfirmingRefund(true);
+    setRefundError('');
+    try {
+      await onConfirmRefund(order.id, refundRef);
+      setConfirmChecked(false);
+    } catch (err: any) {
+      setRefundError(err?.message || 'Could not confirm refund.');
+    } finally {
+      setConfirmingRefund(false);
+    }
+  };
 
   return (
     <div className="space-y-4">
@@ -551,15 +597,39 @@ const OrderDetail: React.FC<OrderDetailProps> = ({ order, getProductById, onClos
             <h4 className="text-sm font-medium text-gray-700 mb-2 flex items-center gap-1">
               <MapPin className="w-4 h-4" /> Customer & Delivery Address
             </h4>
-            <div className="bg-white p-3 rounded-lg border border-gray-100 text-sm text-gray-600 space-y-0.5">
+            <div className="bg-white p-3 rounded-lg border border-gray-100 text-sm text-gray-600 space-y-1">
               <p className="font-semibold text-gray-900">{addr.name}</p>
               {addr.phone && <p>Phone: {addr.phone}</p>}
               {contactEmail && <p>Email: {contactEmail}</p>}
-              <p className="pt-1">{addr.addressLine1}</p>
+              <p className="pt-1 font-medium text-gray-800">Complete Delivery Address:</p>
+              <p>{addr.addressLine1}</p>
               {addr.addressLine2 && <p>{addr.addressLine2}</p>}
               <p>
-                {addr.city}, {addr.state} - {addr.pincode}
+                {addr.city}, {addr.state}
               </p>
+              <p className="font-mono font-semibold text-gray-900">
+                PIN Code: {addr.pincode}
+              </p>
+              <div className="pt-1.5 mt-1.5 border-t border-gray-100 text-xs space-y-0.5">
+                <p>
+                  <span className="text-gray-500">Shipping Method:</span>{' '}
+                  <strong className="text-gray-900">
+                    {getDeliveryMethodLabel(order.shippingMethod)}
+                  </strong>
+                </p>
+                <p>
+                  <span className="text-gray-500">Shipping Charges:</span>{' '}
+                  <strong className={shippingCharge === 0 ? 'text-green-700' : 'text-gray-900'}>
+                    {shippingCharge === 0 ? 'FREE' : formatPrice(shippingCharge)}
+                  </strong>
+                </p>
+                <p>
+                  <span className="text-gray-500">Estimated Delivery Date:</span>{' '}
+                  <strong className="text-green-700">
+                    {order.estimatedDelivery || 'Standard dispatch window'}
+                  </strong>
+                </p>
+              </div>
             </div>
           </div>
         )}
@@ -583,17 +653,17 @@ const OrderDetail: React.FC<OrderDetailProps> = ({ order, getProductById, onClos
               </span>
             </div>
             <div className="flex justify-between text-gray-600">
-              <span>Delivery Method</span>
+              <span>Shipping Method</span>
               <span className="font-medium text-gray-900">
                 {getDeliveryMethodLabel(order.shippingMethod)}
               </span>
             </div>
-            {order.estimatedDelivery && (
-              <div className="flex justify-between text-gray-600">
-                <span>Estimated Delivery</span>
-                <span className="font-medium text-green-700">{order.estimatedDelivery}</span>
-              </div>
-            )}
+            <div className="flex justify-between text-gray-600">
+              <span>Estimated Delivery Date</span>
+              <span className="font-medium text-green-700 text-right">
+                {order.estimatedDelivery || 'Not set'}
+              </span>
+            </div>
             <div className="flex justify-between text-gray-600">
               <span>Subtotal</span>
               <span>{formatPrice(order.subtotal || order.total)}</span>
@@ -603,12 +673,12 @@ const OrderDetail: React.FC<OrderDetailProps> = ({ order, getProductById, onClos
               <span>{formatPrice(order.tax || 0)}</span>
             </div>
             <div className="flex justify-between text-gray-600">
-              <span>Shipping</span>
+              <span>Shipping Charges</span>
               <span>
-                {(order.shippingCost ?? order.shipping) === 0 ? (
-                  <span className="text-green-600">Free</span>
+                {shippingCharge === 0 ? (
+                  <span className="text-green-600 font-medium">Free</span>
                 ) : (
-                  formatPrice(order.shippingCost ?? order.shipping ?? 0)
+                  formatPrice(shippingCharge)
                 )}
               </span>
             </div>
@@ -619,6 +689,72 @@ const OrderDetail: React.FC<OrderDetailProps> = ({ order, getProductById, onClos
           </div>
         </div>
       </div>
+
+      {/* Cancellation & Refund Confirmation Details */}
+      {order.status === 'cancelled' && (
+        <div className="bg-rose-50 border border-rose-200 rounded-xl p-4 text-xs space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="font-bold text-rose-900">
+              Order Cancelled
+              {order.cancelledBy ? ` (${order.cancelledBy})` : ''}
+              {order.cancelledAt ? ` • ${formatDateTime(order.cancelledAt)}` : ''}
+            </span>
+            {order.stockRestored && (
+              <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 font-semibold">
+                Inventory Restored
+              </span>
+            )}
+          </div>
+          {order.cancellationReason && (
+            <p className="text-rose-800">
+              <strong>Cancellation Reason:</strong> {order.cancellationReason}
+            </p>
+          )}
+          {order.refundStatus === 'initiated' && (
+            <div className="bg-white rounded-lg p-3 border border-amber-200 space-y-2">
+              <p className="font-semibold text-amber-900">
+                Prepaid Cancellation Refund Initiated ({formatPrice(order.total)})
+              </p>
+              <div className="flex flex-col sm:flex-row gap-2">
+                <input
+                  type="text"
+                  value={refundRef}
+                  onChange={(e) => setRefundRef(e.target.value)}
+                  placeholder="Optional UTR / Payout Reference ID..."
+                  className="flex-1 px-2.5 py-1.5 border border-gray-300 rounded-lg text-xs outline-none focus:ring-2 focus:ring-green-600"
+                />
+                <button
+                  type="button"
+                  disabled={confirmingRefund}
+                  onClick={handleConfirmRefundClick}
+                  className="px-3 py-1.5 bg-green-700 hover:bg-green-800 text-white rounded-lg font-semibold disabled:opacity-50"
+                >
+                  {confirmingRefund ? 'Confirming...' : 'Confirm Refund Completed'}
+                </button>
+              </div>
+              <label className="inline-flex items-center gap-2 cursor-pointer text-gray-700">
+                <input
+                  type="checkbox"
+                  checked={confirmChecked}
+                  onChange={(e) => {
+                    setConfirmChecked(e.target.checked);
+                    if (refundError) setRefundError('');
+                  }}
+                  className="rounded text-green-700"
+                />
+                <span>I confirm the actual refund payout has been completed.</span>
+              </label>
+              {refundError && <p className="text-rose-600 font-medium">{refundError}</p>}
+            </div>
+          )}
+          {(order.refundStatus === 'completed' || order.paymentStatus === 'refunded') && (
+            <p className="text-emerald-800 font-semibold">
+              Refund Confirmed &amp; Completed
+              {order.refundReference ? ` • Ref: ${order.refundReference}` : ''}
+            </p>
+          )}
+        </div>
+      )}
 
       {/* Order Timeline */}
       <div className="flex items-center gap-2 text-xs text-gray-500">

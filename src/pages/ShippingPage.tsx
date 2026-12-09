@@ -21,7 +21,7 @@ import { formatPrice, formatDate, getStatusColor, getStatusLabel } from '../util
 import { formatEstimatedDeliveryWindow } from '../utils/shipping';
 
 const ShippingPage: React.FC = () => {
-  const { shippingConfig } = useShipping();
+  const { shippingConfig, activeLocationGroups } = useShipping();
   const { orders, refreshOrders } = useOrders();
   const { isAuthenticated } = useAuth();
 
@@ -127,19 +127,28 @@ const ShippingPage: React.FC = () => {
                 Delivery Locations
               </h2>
               <p className="text-xs sm:text-sm text-gray-500 mb-4">
-                Active regions and metro corridors covered by AVARNA nursery dispatches:
+                Active regions covered by our {shippingConfig.supportedPincodes.length} currently supported PIN codes:
               </p>
-              <div className="flex flex-wrap gap-2">
-                {shippingConfig.serviceableLocations.map((loc, idx) => (
-                  <span
-                    key={idx}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-forest-50 text-forest-800 text-xs font-medium border border-forest-100"
-                  >
-                    <CheckCircle2 className="w-3.5 h-3.5 text-forest-600" />
-                    {loc}
-                  </span>
-                ))}
-              </div>
+              {activeLocationGroups.length === 0 ? (
+                <p className="text-xs text-rose-600">
+                  No delivery PIN codes are currently configured.
+                </p>
+              ) : (
+                <div className="flex flex-wrap gap-2">
+                  {activeLocationGroups.map((group) => (
+                    <span
+                      key={group.location}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-forest-50 text-forest-800 text-xs font-medium border border-forest-100"
+                    >
+                      <CheckCircle2 className="w-3.5 h-3.5 text-forest-600" />
+                      <span>{group.location}</span>
+                      <span className="font-mono text-[10px] text-forest-600">
+                        ({group.pincodes.join(', ')})
+                      </span>
+                    </span>
+                  ))}
+                </div>
+              )}
 
               {shippingConfig.supportedPincodes && shippingConfig.supportedPincodes.length > 0 && (
                 <div className="mt-4 pt-4 border-t border-gray-100">

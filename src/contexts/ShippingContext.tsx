@@ -1,7 +1,12 @@
 import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
 import { DeliveryMethod, ShippingConfig } from '../types';
 import { loadFromStorage, saveToStorage, STORAGE_KEYS } from '../utils/storage';
-import { evaluatePincodeDelivery, PincodeCheckResult } from '../utils/shipping';
+import {
+  deriveLocationsFromPincodes,
+  evaluatePincodeDelivery,
+  PincodeCheckResult,
+  ServiceLocationGroup,
+} from '../utils/shipping';
 import {
   isSupabaseConfigured,
   getSupabaseClient,
@@ -31,6 +36,7 @@ export const DEFAULT_SHIPPING_CONFIG: ShippingConfig = {
   supportedPincodes: [
     '400001',
     '400050',
+    '400703',
     '110001',
     '122001',
     '201301',
@@ -41,10 +47,12 @@ export const DEFAULT_SHIPPING_CONFIG: ShippingConfig = {
     '411001',
     '700001',
     '380001',
+    '395001',
     '302001',
     '226001',
   ],
   expressPincodes: [],
+  pincodeLocations: {},
   policySummary:
     'Live plants are shipped in custom-engineered ventilated eco-boxes with coco-husk moisture wraps on Mondays through Fridays to avoid weekend transit delays.',
   updatedAt: new Date().toISOString(),
@@ -52,20 +60,30 @@ export const DEFAULT_SHIPPING_CONFIG: ShippingConfig = {
 
 function mergeWithDefaults(partial?: Partial<ShippingConfig> | null): ShippingConfig {
   if (!partial) return DEFAULT_SHIPPING_CONFIG;
+  const supportedPincodes = Array.isArray(partial.supportedPincodes)
+    ? partial.supportedPincodes
+    : DEFAULT_SHIPPING_CONFIG.supportedPincodes;
+  const expressPincodes = Array.isArray(partial.expressPincodes)
+    ? partial.expressPincodes
+    : DEFAULT_SHIPPING_CONFIG.expressPincodes;
+  const pincodeLocations = partial.pincodeLocations || DEFAULT_SHIPPING_CONFIG.pincodeLocations;
+  const derivedLocations = deriveLocationsFromPincodes(supportedPincodes, pincodeLocations).map(
+    (g) => g.location
+  );
+
   return {
     ...DEFAULT_SHIPPING_CONFIG,
     ...partial,
-    supportedPincodes: Array.isArray(partial.supportedPincodes)
-      ? partial.supportedPincodes
-      : DEFAULT_SHIPPING_CONFIG.supportedPincodes,
-    expressPincodes: Array.isArray(partial.expressPincodes)
-      ? partial.expressPincodes
-      : DEFAULT_SHIPPING_CONFIG.expressPincodes,
+    supportedPincodes,
+    expressPincodes,
+    pincodeLocations,
+    serviceableLocations: derivedLocations,
   };
 }
 
 interface ShippingContextValue {
   shippingConfig: ShippingConfig;
+  activeLocationGroups: ServiceLocationGroup[];
   cloudSynced: boolean;
   loading: boolean;
   calculateShippingFee: (subtotal: number, method?: DeliveryMethod) => number;
@@ -179,9 +197,18 @@ export const ShippingProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
   const updateShippingConfig = useCallback(
     async (updates: Partial<ShippingConfig>): Promise<boolean> => {
+      const mergedPincodes = updates.supportedPincodes ?? shippingConfig.supportedPincodes;
+      const mergedLocMap = updates.pincodeLocations ?? shippingConfig.pincodeLocations;
+      const derivedLocations = deriveLocationsFromPincodes(mergedPincodes, mergedLocMap).map(
+        (g) => g.location
+      );
+
       const next: ShippingConfig = {
         ...shippingConfig,
         ...updates,
+        supportedPincodes: mergedPincodes,
+        pincodeLocations: mergedLocMap,
+        serviceableLocations: derivedLocations,
         updatedAt: new Date().toISOString(),
       };
       setShippingConfig(next);
@@ -197,10 +224,16 @@ export const ShippingProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     [shippingConfig]
   );
 
+  const activeLocationGroups = deriveLocationsFromPincodes(
+    shippingConfig.supportedPincodes,
+    shippingConfig.pincodeLocations
+  );
+
   return (
     <ShippingContext.Provider
       value={{
         shippingConfig,
+        activeLocationGroups,
         cloudSynced,
         loading,
         calculateShippingFee,

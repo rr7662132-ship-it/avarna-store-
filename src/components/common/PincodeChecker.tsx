@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { MapPin, CheckCircle2, XCircle, Truck, Zap, Search } from 'lucide-react';
+import { MapPin, CheckCircle2, XCircle, Truck, Zap, Search, AlertTriangle } from 'lucide-react';
 import { useShipping } from '../../contexts/ShippingContext';
 import { formatPrice } from '../../utils/format';
 import { normalizePincode, PincodeCheckResult } from '../../utils/shipping';
@@ -120,6 +120,19 @@ const PincodeChecker: React.FC<PincodeCheckerProps> = ({
         </p>
       )}
 
+      {result && !result.validFormat && inputPin.length === 6 && (
+        <div className="rounded-xl p-3.5 border bg-amber-50 border-amber-200 text-amber-900 text-xs sm:text-sm space-y-1">
+          <div className="flex items-center gap-2 font-semibold text-amber-900">
+            <AlertTriangle className="w-4 h-4 text-amber-600 flex-shrink-0" />
+            <span>Invalid PIN code</span>
+          </div>
+          <p className="text-xs text-amber-800">
+            {result.invalidReason ||
+              `PIN code "${result.pincode}" is not a valid Indian postal PIN code.`}
+          </p>
+        </div>
+      )}
+
       {result && result.validFormat && (
         <div
           className={`rounded-xl p-3.5 border text-xs sm:text-sm ${
@@ -132,7 +145,10 @@ const PincodeChecker: React.FC<PincodeCheckerProps> = ({
             <div className="space-y-2">
               <div className="flex items-center gap-2 font-semibold text-emerald-800">
                 <CheckCircle2 className="w-4 h-4 text-emerald-600 flex-shrink-0" />
-                <span>Delivery available to PIN code {result.pincode}</span>
+                <span>
+                  Delivery available to PIN code {result.pincode}
+                  {result.locationLabel ? ` (${result.locationLabel})` : ''}
+                </span>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1 text-xs">

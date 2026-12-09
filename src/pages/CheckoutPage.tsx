@@ -20,12 +20,14 @@ import { useCart } from '../contexts/CartContext';
 import { useAuth } from '../contexts/AuthContext';
 import { useOrders } from '../contexts/OrderContext';
 import { useShipping } from '../contexts/ShippingContext';
+import { useProducts } from '../contexts/ProductContext';
 import { Address, DeliveryMethod, Order } from '../types';
 import { formatPrice, generateId } from '../utils/format';
 import { saveToStorage, loadFromStorage, STORAGE_KEYS } from '../utils/storage';
 import {
   formatEstimatedDeliveryWindow,
   getDeliveryMethodLabel,
+  getPincodeValidationError,
   isValidPincode,
   normalizePincode,
 } from '../utils/shipping';
@@ -68,7 +70,22 @@ const CheckoutPage: React.FC = () => {
     isPincodeSupported,
     isExpressSupportedForPincode,
   } = useShipping();
+  const { products } = useProducts();
   const navigate = useNavigate();
+
+  const stockIssues = items
+    .map((item) => {
+      const pid = item.id || item.productId || item.product?.id || '';
+      const live = products.find((p) => p.id === pid) || item.product;
+      const available = live.inStock === false ? 0 : Math.max(0, live.stockCount ?? 0);
+      if (available < item.quantity) {
+        return available <= 0
+          ? `"${live.name}" is Out of Stock.`
+          : `Only ${available} unit(s) of "${live.name}" left in stock (you requested ${item.quantity}).`;
+      }
+      return null;
+    })
+    .filter((msg): msg is string => Boolean(msg));
 
   const [currentStep, setCurrentStep] = useState(1);
   const [savedAddresses, setSavedAddresses] = useState<Address[]>([]);
@@ -149,8 +166,9 @@ const CheckoutPage: React.FC = () => {
     if (!addressForm.city.trim()) errors.city = 'City is required';
     if (!addressForm.state.trim()) errors.state = 'State is required';
     const cleanPin = normalizePincode(addressForm.pincode);
+    const pinErr = getPincodeValidationError(cleanPin);
     if (!cleanPin) errors.pincode = 'Pincode is required';
-    else if (!isValidPincode(cleanPin)) errors.pincode = 'Enter valid 6-digit pincode';
+    else if (pinErr) errors.pincode = pinErr;
     else if (!isPincodeSupported(cleanPin)) {
       errors.pincode = `Sorry, delivery is not available to PIN code ${cleanPin}.`;
     }
@@ -206,10 +224,19 @@ const CheckoutPage: React.FC = () => {
       setCheckoutError('Please select or add a delivery address.');
       return;
     }
+    const selPinErr = getPincodeValidationError(selectedAddress.pincode || '');
+    if (selPinErr) {
+      setCheckoutError(`Invalid PIN code (${selectedAddress.pincode}): ${selPinErr}`);
+      return;
+    }
     if (!isPincodeSupported(selectedAddress.pincode)) {
       setCheckoutError(
         `Delivery is not available to PIN code ${selectedAddress.pincode}. Please select or add an address with a supported PIN code.`
       );
+      return;
+    }
+    if (stockIssues.length > 0) {
+      setCheckoutError(stockIssues[0]);
       return;
     }
     setCurrentStep(2);
@@ -221,10 +248,19 @@ const CheckoutPage: React.FC = () => {
       setCurrentStep(1);
       return;
     }
+    const selPinErr = getPincodeValidationError(selectedAddress.pincode || '');
+    if (selPinErr) {
+      setCheckoutError(`Invalid PIN code (${selectedAddress.pincode}): ${selPinErr}`);
+      return;
+    }
     if (!isPincodeSupported(selectedAddress.pincode)) {
       setCheckoutError(
         `Orders cannot be placed for unsupported PIN code ${selectedAddress.pincode}. Please update your delivery address.`
       );
+      return;
+    }
+    if (stockIssues.length > 0) {
+      setCheckoutError(stockIssues[0]);
       return;
     }
 
@@ -315,7 +351,8 @@ const CheckoutPage: React.FC = () => {
                 {savedAddresses.length > 0 && !showNewAddressForm && (
                   <div className="space-y-3">
                     {savedAddresses.map((address) => {
-                      const supported = isPincodeSupported(address.pincode);
+                      const validPin = isValidPincode(address.pincode);
+                      const supported = validPin && isPincodeSupported(address.pincode);
                       return (
                         <label
                           key={address.id}
@@ -341,7 +378,12 @@ const CheckoutPage: React.FC = () => {
                             <div className="flex-1">
                               <div className="flex flex-wrap items-center justify-between gap-2">
                                 <p className="font-semibold text-gray-900">{address.name}</p>
-                                {!supported ? (
+                                {!validPin ? (
+                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-amber-100 text-amber-800">
+                                    <AlertTriangle className="w-3.5 h-3.5" />
+                                    Invalid PIN code ({address.pincode})
+                                  </span>
+                                ) : !supported ? (
                                   <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-red-100 text-red-700">
                                     <XCircle className="w-3.5 h-3.5" />
                                     PIN {address.pincode} not serviceable
@@ -516,6 +558,12 @@ const CheckoutPage: React.FC = () => {
                         {formErrors.pincode && (
                           <p className="mt-1 text-xs text-red-500">{formErrors.pincode}</p>
                         )}
+                        {!formErrors.pincode && addressForm.pincode.length === 6 && !isValidPincode(addressForm.pincode) && (
+                          <p className="mt-1 text-xs flex items-center gap-1 text-amber-700 font-medium">
+                            <AlertTriangle className="w-3.5 h-3.5" />
+                            Invalid PIN code. Please enter a valid 6-digit Indian PIN code.
+                          </p>
+                        )}
                         {!formErrors.pincode && isValidPincode(addressForm.pincode) && (
                           <p
                             className={`mt-1 text-xs flex items-center gap-1 ${
@@ -566,6 +614,23 @@ const CheckoutPage: React.FC = () => {
                         ← Back to saved addresses
                       </button>
                     )}
+                  </div>
+                )}
+
+                {stockIssues.length > 0 && (
+                  <div className="flex items-start gap-2.5 p-3.5 rounded-xl bg-red-50 border border-red-200 text-sm text-red-800">
+                    <AlertTriangle className="w-4 h-4 text-red-600 flex-shrink-0 mt-0.5" />
+                    <div className="space-y-1">
+                      <p className="font-semibold">Some items exceed available stock:</p>
+                      {stockIssues.map((issue, idx) => (
+                        <p key={idx} className="text-xs">
+                          {issue}{' '}
+                          <Link to="/cart" className="underline font-semibold">
+                            Update cart
+                          </Link>
+                        </p>
+                      ))}
+                    </div>
                   </div>
                 )}
 
@@ -837,6 +902,23 @@ const CheckoutPage: React.FC = () => {
                   </label>
                 </div>
 
+                {stockIssues.length > 0 && (
+                  <div className="flex items-start gap-2.5 p-3.5 rounded-xl bg-red-50 border border-red-200 text-sm text-red-800">
+                    <AlertTriangle className="w-4 h-4 text-red-600 flex-shrink-0 mt-0.5" />
+                    <div className="space-y-1">
+                      <p className="font-semibold">Inventory update required:</p>
+                      {stockIssues.map((issue, idx) => (
+                        <p key={idx} className="text-xs">
+                          {issue}{' '}
+                          <Link to="/cart" className="underline font-semibold">
+                            Update cart
+                          </Link>
+                        </p>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
                 {checkoutError && (
                   <div className="flex items-start gap-2.5 p-3.5 rounded-xl bg-red-50 border border-red-200 text-sm text-red-800">
                     <AlertTriangle className="w-4 h-4 text-red-600 flex-shrink-0 mt-0.5" />
@@ -849,7 +931,7 @@ const CheckoutPage: React.FC = () => {
                   <button
                     type="button"
                     onClick={handlePlaceOrder}
-                    disabled={isPlacingOrder || !isActivePincodeSupported}
+                    disabled={isPlacingOrder || !isActivePincodeSupported || stockIssues.length > 0}
                     className="bg-green-800 hover:bg-green-900 text-white font-semibold py-3 px-8 rounded-xl transition-all duration-200 shadow-lg shadow-green-800/20 disabled:opacity-60 disabled:cursor-not-allowed flex items-center gap-2"
                   >
                     {isPlacingOrder ? (

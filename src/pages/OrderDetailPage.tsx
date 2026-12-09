@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import {
   ArrowLeft,
@@ -10,18 +10,43 @@ import {
   PackageCheck,
   Clock,
   AlertCircle,
+  RotateCcw,
+  XCircle,
+  AlertTriangle,
+  X,
 } from 'lucide-react';
 import { useOrders } from '../contexts/OrderContext';
+import { useProducts } from '../contexts/ProductContext';
+import { useToast } from '../components/common/Toast';
 import { formatPrice, formatDate, getStatusColor, getStatusLabel } from '../utils/format';
 import { getDeliveryMethodLabel } from '../utils/shipping';
+import {
+  canCancelOrder,
+  evaluateReturnEligibility,
+  shouldInitiateCancellationRefund,
+} from '../utils/returns';
 import Layout from '../components/layout/Layout';
 import EmptyState from '../components/common/EmptyState';
 
-const FREE_SHIPPING_THRESHOLD = 999;
+const CANCELLATION_REASONS = [
+  'Changed my mind',
+  'Ordered wrong plant / item',
+  'Need to change delivery address or PIN code',
+  'Delivery timeline is too long',
+  'Other',
+];
 
 const OrderDetailPage: React.FC = () => {
   const { orderId } = useParams<{ orderId: string }>();
-  const { orders } = useOrders();
+  const { orders, cancelOrder } = useOrders();
+  const { products } = useProducts();
+  const { showToast } = useToast();
+
+  const [cancelModalOpen, setCancelModalOpen] = useState(false);
+  const [selectedCancelReason, setSelectedCancelReason] = useState(CANCELLATION_REASONS[0]);
+  const [customCancelReason, setCustomCancelReason] = useState('');
+  const [cancelling, setCancelling] = useState(false);
+  const [cancelError, setCancelError] = useState('');
 
   const order = orders.find((o) => o.id === orderId);
 
@@ -42,6 +67,34 @@ const OrderDetailPage: React.FC = () => {
   }
 
   const statusColor = getStatusColor(order.status);
+  const cancellable = canCancelOrder(order);
+  const returnEligibility = evaluateReturnEligibility(order, products);
+
+  const handleConfirmCancel = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const reasonText =
+      selectedCancelReason === 'Other' ? customCancelReason.trim() : selectedCancelReason;
+    if (!reasonText) {
+      setCancelError('Please specify a reason for cancelling.');
+      return;
+    }
+    setCancelling(true);
+    setCancelError('');
+    try {
+      const updated = await cancelOrder(order.id, reasonText, 'customer');
+      showToast(
+        updated.refundStatus === 'initiated'
+          ? 'Order cancelled! Stock restored and refund initiated.'
+          : 'Order cancelled and stock restored.',
+        'success'
+      );
+      setCancelModalOpen(false);
+    } catch (err: any) {
+      setCancelError(err?.message || 'Unable to cancel this order.');
+    } finally {
+      setCancelling(false);
+    }
+  };
 
   const getTimelineIcon = (status: string, completed: boolean) => {
     const baseClass = 'w-6 h-6';
@@ -90,26 +143,77 @@ const OrderDetailPage: React.FC = () => {
           <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
             <div>
               <h1 className="text-2xl font-bold text-gray-900">
-                Order #{order.id.slice(0, 8).toUpperCase()}
+                Order #{order.id.slice(-8).toUpperCase()}
               </h1>
               <p className="mt-1 text-sm text-gray-500">
                 Placed on {formatDate(order.createdAt)}
               </p>
             </div>
-            <span
-              className={`self-start inline-flex items-center px-4 py-1.5 rounded-full text-sm font-semibold ${statusColor}`}
-            >
-              {getStatusLabel(order.status)}
-            </span>
+            <div className="flex flex-wrap items-center gap-2">
+              <span
+                className={`inline-flex items-center px-4 py-1.5 rounded-full text-sm font-semibold ${statusColor}`}
+              >
+                {getStatusLabel(order.status)}
+              </span>
+
+              {cancellable && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCancelError('');
+                    setCancelModalOpen(true);
+                  }}
+                  className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full text-xs font-semibold text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200 transition-colors"
+                >
+                  <XCircle className="w-4 h-4" />
+                  Cancel Order
+                </button>
+              )}
+
+              {order.returnRequest && (
+                <Link
+                  to={`/returns?track=${order.returnRequest.id}#return-${order.returnRequest.id}`}
+                  className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full text-xs font-semibold text-forest-800 bg-forest-50 hover:bg-forest-100 border border-forest-200 transition-colors"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  Track Return
+                </Link>
+              )}
+            </div>
           </div>
 
-          {order.estimatedDelivery && (
+          {order.estimatedDelivery && order.status !== 'cancelled' && (
             <div className="mt-4 flex items-center gap-2 text-sm text-gray-600 bg-green-50 px-4 py-2.5 rounded-xl">
               <Truck className="w-4 h-4 text-green-600 flex-shrink-0" />
               <span>
                 Estimated delivery:{' '}
                 <span className="font-semibold text-gray-900">{order.estimatedDelivery}</span>
               </span>
+            </div>
+          )}
+
+          {order.status === 'cancelled' && (
+            <div className="mt-4 rounded-xl bg-rose-50 border border-rose-200 p-4 text-sm space-y-1">
+              <p className="font-semibold text-rose-900">
+                Order Cancelled
+                {order.cancelledAt ? ` on ${formatDate(order.cancelledAt)}` : ''}
+              </p>
+              {order.cancellationReason && (
+                <p className="text-xs text-rose-800">
+                  <strong>Reason:</strong> {order.cancellationReason}
+                </p>
+              )}
+              {order.refundStatus === 'initiated' && (
+                <p className="text-xs font-medium text-amber-800">
+                  Prepaid refund of {formatPrice(order.total)} has been initiated and is awaiting completion confirmation.
+                </p>
+              )}
+              {(order.refundStatus === 'completed' || order.paymentStatus === 'refunded') && (
+                <p className="text-xs font-medium text-emerald-800">
+                  Refund of {formatPrice(order.total)} completed
+                  {order.refundReference ? ` (Ref: ${order.refundReference})` : ''}.
+                </p>
+              )}
             </div>
           )}
         </div>
@@ -324,31 +428,51 @@ const OrderDetailPage: React.FC = () => {
 
         {/* Return & Refund Status / Request */}
         {order.returnRequest ? (
-          <div className="mt-6 bg-amber-50 border border-amber-200 rounded-2xl p-6 space-y-2">
+          <div
+            className={`mt-6 rounded-2xl border p-6 space-y-2.5 ${
+              order.returnRequest.status === 'rejected'
+                ? 'bg-rose-50 border-rose-200'
+                : order.returnRequest.status === 'refunded'
+                ? 'bg-emerald-50 border-emerald-200'
+                : 'bg-amber-50 border-amber-200'
+            }`}
+          >
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2 className="text-base font-bold text-amber-900">
+              <h2 className="text-base font-bold text-gray-900">
                 Return &amp; Refund Request (#{order.returnRequest.id.slice(-8).toUpperCase()})
               </h2>
-              <span className="px-3 py-1 rounded-full bg-white text-amber-900 text-xs font-bold uppercase border border-amber-200">
-                {order.returnRequest.status}
+              <span className="px-3 py-1 rounded-full bg-white text-gray-900 text-xs font-bold uppercase border border-gray-200">
+                {order.returnRequest.status === 'refunded'
+                  ? 'Refund Completed'
+                  : order.returnRequest.status === 'refund-initiated'
+                  ? 'Refund Initiated'
+                  : order.returnRequest.status}
               </span>
             </div>
-            <p className="text-sm text-amber-800">
+            <p className="text-sm text-gray-800">
               <strong>Reason:</strong> {order.returnRequest.reason}
             </p>
             {order.returnRequest.comments && (
-              <p className="text-xs text-amber-700">{order.returnRequest.comments}</p>
+              <p className="text-xs text-gray-700">{order.returnRequest.comments}</p>
             )}
-            {order.returnRequest.adminNote && (
-              <p className="text-xs font-semibold text-forest-900 bg-white/80 rounded-lg p-2.5 border border-amber-200">
+            {order.returnRequest.status === 'rejected' &&
+              (order.returnRequest.rejectionReason || order.returnRequest.adminNote) && (
+                <p className="text-xs font-semibold text-rose-900 bg-white/90 rounded-lg p-3 border border-rose-200">
+                  Rejection Reason:{' '}
+                  {order.returnRequest.rejectionReason || order.returnRequest.adminNote}
+                </p>
+              )}
+            {order.returnRequest.status !== 'rejected' && order.returnRequest.adminNote && (
+              <p className="text-xs font-semibold text-forest-900 bg-white/80 rounded-lg p-2.5 border border-gray-200">
                 Admin Response: {order.returnRequest.adminNote}
               </p>
             )}
             <Link
-              to="/returns"
-              className="inline-block text-xs font-semibold text-forest-800 hover:underline pt-1"
+              to={`/returns?track=${order.returnRequest.id}#return-${order.returnRequest.id}`}
+              className="inline-flex items-center gap-1.5 text-xs font-semibold text-forest-800 hover:underline pt-1"
             >
-              View in Returns &amp; Refunds Center →
+              <RotateCcw className="w-3.5 h-3.5" />
+              Track Return Status →
             </Link>
           </div>
         ) : (
@@ -359,15 +483,19 @@ const OrderDetailPage: React.FC = () => {
                   Issue with your plants or order?
                 </h2>
                 <p className="text-xs sm:text-sm text-gray-500 mt-0.5">
-                  Request a return or refund directly and track admin approval status.
+                  {returnEligibility.eligible
+                    ? 'You can request a return or refund within 48 hours of delivery for live plants (7 days for accessories).'
+                    : returnEligibility.reason}
                 </p>
               </div>
-              <Link
-                to={`/returns?orderId=${order.id}`}
-                className="inline-flex items-center justify-center px-5 py-2.5 bg-amber-600 hover:bg-amber-700 text-white rounded-xl text-xs font-semibold transition-colors whitespace-nowrap"
-              >
-                Request Return / Refund
-              </Link>
+              {returnEligibility.eligible && (
+                <Link
+                  to={`/returns?orderId=${order.id}`}
+                  className="inline-flex items-center justify-center px-5 py-2.5 bg-amber-600 hover:bg-amber-700 text-white rounded-xl text-xs font-semibold transition-colors whitespace-nowrap"
+                >
+                  Request Return / Refund
+                </Link>
+              )}
             </div>
           )
         )}
@@ -386,6 +514,103 @@ const OrderDetailPage: React.FC = () => {
           </p>
         </div>
       </div>
+
+      {/* Cancel Confirmation Modal */}
+      {cancelModalOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-gray-100 relative">
+            <button
+              type="button"
+              onClick={() => setCancelModalOpen(false)}
+              className="absolute top-4 right-4 text-gray-400 hover:text-gray-600"
+            >
+              <X className="w-5 h-5" />
+            </button>
+
+            <div className="flex items-center gap-3 mb-4">
+              <div className="w-10 h-10 rounded-full bg-rose-100 text-rose-600 flex items-center justify-center flex-shrink-0">
+                <AlertTriangle className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="text-lg font-bold text-gray-900">Cancel Order</h3>
+                <p className="text-xs text-gray-500">
+                  #{order.id.slice(-8).toUpperCase()} • {formatPrice(order.total)}
+                </p>
+              </div>
+            </div>
+
+            {shouldInitiateCancellationRefund(order) ? (
+              <div className="mb-4 p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-900">
+                Prepaid order: Full refund of <strong>{formatPrice(order.total)}</strong> will be initiated upon cancellation.
+              </div>
+            ) : (
+              <div className="mb-4 p-3 rounded-xl bg-gray-50 border border-gray-200 text-xs text-gray-700">
+                Cash on Delivery order: No payment charged; ordered stock will be restored immediately.
+              </div>
+            )}
+
+            <form onSubmit={handleConfirmCancel} className="space-y-4">
+              <div className="space-y-2">
+                {CANCELLATION_REASONS.map((r) => (
+                  <label
+                    key={r}
+                    className={`flex items-center gap-2.5 p-2.5 rounded-xl border text-xs sm:text-sm cursor-pointer ${
+                      selectedCancelReason === r
+                        ? 'border-rose-400 bg-rose-50/50 text-gray-900 font-medium'
+                        : 'border-gray-200 text-gray-700'
+                    }`}
+                  >
+                    <input
+                      type="radio"
+                      name="detailCancelReason"
+                      value={r}
+                      checked={selectedCancelReason === r}
+                      onChange={() => {
+                        setSelectedCancelReason(r);
+                        if (cancelError) setCancelError('');
+                      }}
+                      className="text-rose-600"
+                    />
+                    <span>{r}</span>
+                  </label>
+                ))}
+                {selectedCancelReason === 'Other' && (
+                  <textarea
+                    rows={2}
+                    value={customCancelReason}
+                    onChange={(e) => setCustomCancelReason(e.target.value)}
+                    placeholder="Enter reason for cancellation..."
+                    className="w-full px-3 py-2 border border-gray-300 rounded-xl text-sm outline-none focus:ring-2 focus:ring-rose-500"
+                  />
+                )}
+              </div>
+
+              {cancelError && <p className="text-xs text-rose-600 font-medium">{cancelError}</p>}
+
+              <div className="flex gap-3 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setCancelModalOpen(false)}
+                  className="flex-1 px-4 py-2.5 rounded-xl border border-gray-200 text-sm font-medium text-gray-700 hover:bg-gray-50"
+                >
+                  Keep Order
+                </button>
+                <button
+                  type="submit"
+                  disabled={cancelling}
+                  className="flex-1 px-4 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-sm font-semibold disabled:opacity-50"
+                >
+                  {cancelling ? 'Cancelling...' : 'Confirm Cancellation'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </Layout>
   );
 };

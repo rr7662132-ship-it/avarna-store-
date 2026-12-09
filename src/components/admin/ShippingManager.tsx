@@ -12,7 +12,12 @@ import {
 } from 'lucide-react';
 import { useShipping } from '../../contexts/ShippingContext';
 import { isSupabaseConfigured } from '../../services/supabase';
-import { isValidPincode } from '../../utils/shipping';
+import {
+  deriveLocationsFromPincodes,
+  getPincodeLocationLabel,
+  getPincodeValidationError,
+  isValidPincode,
+} from '../../utils/shipping';
 
 const STORE_SETTINGS_SQL = `CREATE TABLE IF NOT EXISTS public.store_settings (
   id TEXT PRIMARY KEY,
@@ -102,31 +107,51 @@ const ShippingManager: React.FC = () => {
     const invalidTokens = tokens.filter((t) => !isValidPincode(t));
 
     if (invalidTokens.length > 0) {
-      setPincodeError(`Invalid 6-digit PIN code(s): ${invalidTokens.join(', ')}`);
+      const hasSixDigitInvalid = invalidTokens.some((t) => /^\d{6}$/.test(t));
+      setPincodeError(
+        hasSixDigitInvalid
+          ? `Invalid PIN code(s): ${invalidTokens.join(', ')}. PIN codes must be valid 6-digit Indian PIN codes (cannot start with 0).`
+          : `Invalid PIN code format: ${invalidTokens.join(', ')}. Enter valid 6-digit PIN codes.`
+      );
     } else {
       setPincodeError('');
     }
 
     if (validTokens.length > 0) {
-      setSupportedPincodes((prev) => Array.from(new Set([...prev, ...validTokens])));
+      const nextPins = Array.from(new Set([...supportedPincodes, ...validTokens]));
+      setSupportedPincodes(nextPins);
+      setLocations(deriveLocationsFromPincodes(nextPins, shippingConfig.pincodeLocations).map((g) => g.location));
       setNewPincodeInput('');
     }
   };
 
   const handleRemovePincode = (pin: string) => {
-    setSupportedPincodes((prev) => prev.filter((p) => p !== pin));
+    const nextPins = supportedPincodes.filter((p) => p !== pin);
+    setSupportedPincodes(nextPins);
     setExpressPincodes((prev) => prev.filter((p) => p !== pin));
+    setLocations(deriveLocationsFromPincodes(nextPins, shippingConfig.pincodeLocations).map((g) => g.location));
   };
 
   const handleAddExpressPincodes = () => {
     const tokens = newExpressPincodeInput
       .split(/[\s,;]+/)
       .map((t) => t.trim())
-      .filter(isValidPincode);
+      .filter(Boolean);
     if (tokens.length === 0) return;
-    // Automatically ensure express pincodes are also in supportedPincodes
-    setSupportedPincodes((prev) => Array.from(new Set([...prev, ...tokens])));
-    setExpressPincodes((prev) => Array.from(new Set([...prev, ...tokens])));
+
+    const validTokens = tokens.filter(isValidPincode);
+    const invalidTokens = tokens.filter((t) => Boolean(getPincodeValidationError(t)));
+    if (invalidTokens.length > 0) {
+      setPincodeError(`Invalid Express PIN code(s): ${invalidTokens.join(', ')}`);
+    } else {
+      setPincodeError('');
+    }
+    if (validTokens.length === 0) return;
+
+    const nextPins = Array.from(new Set([...supportedPincodes, ...validTokens]));
+    setSupportedPincodes(nextPins);
+    setExpressPincodes((prev) => Array.from(new Set([...prev, ...validTokens])));
+    setLocations(deriveLocationsFromPincodes(nextPins, shippingConfig.pincodeLocations).map((g) => g.location));
     setNewExpressPincodeInput('');
   };
 
@@ -399,9 +424,12 @@ const ShippingManager: React.FC = () => {
               supportedPincodes.map((pin) => (
                 <span
                   key={pin}
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white text-gray-800 font-mono text-xs font-semibold border border-gray-300"
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white text-gray-800 text-xs font-semibold border border-gray-300"
                 >
-                  {pin}
+                  <span className="font-mono">{pin}</span>
+                  <span className="text-[10px] font-normal text-gray-500">
+                    ({getPincodeLocationLabel(pin, shippingConfig.pincodeLocations)})
+                  </span>
                   <button
                     type="button"
                     onClick={() => handleRemovePincode(pin)}

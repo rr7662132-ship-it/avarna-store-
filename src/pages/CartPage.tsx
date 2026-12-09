@@ -1,8 +1,9 @@
 import React from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { Trash2, Minus, Plus, ShoppingBag, ArrowRight, Truck } from 'lucide-react';
+import { Trash2, Minus, Plus, ShoppingBag, ArrowRight, Truck, AlertTriangle } from 'lucide-react';
 import { useCart } from '../contexts/CartContext';
 import { useShipping } from '../contexts/ShippingContext';
+import { useProducts } from '../contexts/ProductContext';
 import { formatPrice } from '../utils/format';
 import Layout from '../components/layout/Layout';
 import EmptyState from '../components/common/EmptyState';
@@ -10,7 +11,15 @@ import EmptyState from '../components/common/EmptyState';
 const CartPage: React.FC = () => {
   const { items, updateQuantity, removeFromCart, subtotal, shipping, tax, total } = useCart();
   const { shippingConfig } = useShipping();
+  const { products } = useProducts();
   const navigate = useNavigate();
+
+  const hasStockConflict = items.some((item) => {
+    const pid = item.id || item.productId || item.product?.id || '';
+    const live = products.find((p) => p.id === pid) || item.product;
+    const available = live.inStock === false ? 0 : Math.max(0, live.stockCount ?? 0);
+    return available <= 0 || item.quantity > available;
+  });
 
   const freeThreshold = shippingConfig.freeShippingThreshold;
   const freeShippingEnabled = shippingConfig.freeShippingEnabled;
@@ -64,6 +73,10 @@ const CartPage: React.FC = () => {
                   const itemName = item.name || item.product?.name || 'Plant';
                   const itemImage = item.image || item.product?.image || '';
                   const itemPrice = item.price ?? item.product?.price ?? 0;
+                  const live = products.find((p) => p.id === itemId) || item.product;
+                  const availableStock =
+                    live.inStock === false ? 0 : Math.max(0, live.stockCount ?? 0);
+                  const exceedsStock = availableStock <= 0 || item.quantity > availableStock;
 
                   return (
                     <li key={itemId} className="px-4 sm:px-6 py-4 sm:py-5">
@@ -84,6 +97,19 @@ const CartPage: React.FC = () => {
                             >
                               {itemName}
                             </Link>
+                            {availableStock <= 0 ? (
+                              <p className="text-xs font-semibold text-rose-600 mt-0.5">
+                                Out of Stock — please remove item
+                              </p>
+                            ) : item.quantity > availableStock ? (
+                              <p className="text-xs font-semibold text-rose-600 mt-0.5">
+                                Only {availableStock} left in stock
+                              </p>
+                            ) : availableStock <= 5 ? (
+                              <p className="text-xs font-medium text-amber-700 mt-0.5">
+                                Only {availableStock} left in stock
+                              </p>
+                            ) : null}
                             <button
                               onClick={() => removeFromCart(itemId)}
                               className="mt-2 inline-flex items-center gap-1 text-xs text-red-500 hover:text-red-700 transition-colors group"
@@ -116,13 +142,22 @@ const CartPage: React.FC = () => {
                             </span>
                             <button
                               onClick={() => updateQuantity(itemId, item.quantity + 1)}
-                              disabled={item.quantity >= 10}
+                              disabled={item.quantity >= availableStock}
                               className="p-1.5 text-gray-500 hover:text-gray-700 hover:bg-gray-50 disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
                               aria-label="Increase quantity"
                             >
                               <Plus className="w-3.5 h-3.5" />
                             </button>
                           </div>
+                          {exceedsStock && availableStock > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => updateQuantity(itemId, availableStock)}
+                              className="ml-2 text-[11px] font-semibold text-rose-600 underline whitespace-nowrap"
+                            >
+                              Set to {availableStock}
+                            </button>
+                          )}
                         </div>
 
                         {/* Line Total */}
@@ -211,10 +246,20 @@ const CartPage: React.FC = () => {
                 </div>
               </div>
 
+              {hasStockConflict && (
+                <div className="mt-4 p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-800 flex items-start gap-2">
+                  <AlertTriangle className="w-4 h-4 text-rose-600 flex-shrink-0 mt-0.5" />
+                  <span>
+                    One or more items in your cart exceed available stock or are out of stock. Adjust quantities before checkout.
+                  </span>
+                </div>
+              )}
+
               {/* Checkout Button */}
               <button
                 onClick={() => navigate('/checkout')}
-                className="mt-6 w-full bg-green-800 hover:bg-green-900 text-white font-semibold py-3.5 px-6 rounded-xl transition-all duration-200 shadow-lg shadow-green-800/20 hover:shadow-green-800/30 active:scale-[0.98] flex items-center justify-center gap-2"
+                disabled={hasStockConflict}
+                className="mt-6 w-full bg-green-800 hover:bg-green-900 disabled:bg-gray-300 disabled:text-gray-500 disabled:cursor-not-allowed text-white font-semibold py-3.5 px-6 rounded-xl transition-all duration-200 shadow-lg shadow-green-800/20 hover:shadow-green-800/30 active:scale-[0.98] flex items-center justify-center gap-2"
               >
                 Proceed to Checkout
                 <ArrowRight className="w-4 h-4" />

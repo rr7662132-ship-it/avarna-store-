@@ -7,7 +7,9 @@ import {
   ReturnRequest,
   ShippingConfig,
   DeliveryMethod,
+  RefundStatus,
 } from '../types';
+import { getPincodeValidationError, isValidPincode } from '../utils/shipping';
 
 function isValidUrl(url: string): boolean {
   return Boolean(
@@ -133,35 +135,39 @@ export async function getSupabaseProducts(): Promise<Product[] | null> {
 
     if (!data || data.length === 0) return null;
 
-    return data.map((item) => ({
-      id: item.id,
-      name: item.name,
-      scientificName: item.scientific_name || item.scientificName,
-      price: Number(item.price),
-      originalPrice: item.original_price ? Number(item.original_price) : (item.originalPrice ? Number(item.originalPrice) : undefined),
-      salePrice: item.sale_price ? Number(item.sale_price) : (item.salePrice ? Number(item.salePrice) : undefined),
-      description: item.description,
-      shortDescription: item.short_description || item.shortDescription,
-      longDescription: item.long_description || item.longDescription,
-      category: item.category,
-      image: item.image,
-      images: item.images,
-      inStock: Boolean(item.in_stock ?? item.inStock),
-      stockCount: Number(item.stock_count ?? item.stockCount ?? 10),
-      sunlight: item.sunlight || 'Indirect Light',
-      watering: item.watering || 'Moderate watering',
-      difficulty: item.difficulty || 'Easy',
-      size: item.size,
-      petFriendly: Boolean(item.pet_friendly ?? item.petFriendly),
-      airPurifying: Boolean(item.air_purifying ?? item.airPurifying),
-      tags: Array.isArray(item.tags) ? item.tags : undefined,
-      rating: Number(item.rating || 4.5),
-      reviewCount: Number(item.review_count ?? item.reviewCount ?? 0),
-      featured: Boolean(item.featured),
-      bestSeller: Boolean(item.best_seller ?? item.bestSeller),
-      newArrival: Boolean(item.new_arrival ?? item.newArrival),
-      createdAt: item.created_at || item.createdAt || new Date().toISOString(),
-    }));
+    return data.map((item) => {
+      const stockCount = Math.max(0, Number(item.stock_count ?? item.stockCount ?? 0));
+      const rawInStock = Boolean(item.in_stock ?? item.inStock);
+      return {
+        id: item.id,
+        name: item.name,
+        scientificName: item.scientific_name || item.scientificName,
+        price: Number(item.price),
+        originalPrice: item.original_price ? Number(item.original_price) : (item.originalPrice ? Number(item.originalPrice) : undefined),
+        salePrice: item.sale_price ? Number(item.sale_price) : (item.salePrice ? Number(item.salePrice) : undefined),
+        description: item.description,
+        shortDescription: item.short_description || item.shortDescription,
+        longDescription: item.long_description || item.longDescription,
+        category: item.category,
+        image: item.image,
+        images: item.images,
+        inStock: rawInStock && stockCount > 0,
+        stockCount,
+        sunlight: item.sunlight || 'Indirect Light',
+        watering: item.watering || 'Moderate watering',
+        difficulty: item.difficulty || 'Easy',
+        size: item.size,
+        petFriendly: Boolean(item.pet_friendly ?? item.petFriendly),
+        airPurifying: Boolean(item.air_purifying ?? item.airPurifying),
+        tags: Array.isArray(item.tags) ? item.tags : undefined,
+        rating: Number(item.rating || 4.5),
+        reviewCount: Number(item.review_count ?? item.reviewCount ?? 0),
+        featured: Boolean(item.featured),
+        bestSeller: Boolean(item.best_seller ?? item.bestSeller),
+        newArrival: Boolean(item.new_arrival ?? item.newArrival),
+        createdAt: item.created_at || item.createdAt || new Date().toISOString(),
+      };
+    });
   } catch (err) {
     console.error('Error fetching Supabase products:', err);
     return null;
@@ -175,6 +181,7 @@ export async function upsertSupabaseProduct(product: Product): Promise<boolean> 
   const client = getSupabaseClient();
   if (!client) return false;
   try {
+    const safeStock = Math.max(0, Number(product.stockCount ?? 0));
     const row = {
       id: product.id,
       name: product.name,
@@ -188,8 +195,8 @@ export async function upsertSupabaseProduct(product: Product): Promise<boolean> 
       category: product.category,
       image: product.image,
       images: product.images,
-      in_stock: product.inStock,
-      stock_count: product.stockCount,
+      in_stock: Boolean(product.inStock) && safeStock > 0,
+      stock_count: safeStock,
       sunlight: product.sunlight,
       watering: product.watering,
       difficulty: product.difficulty,
@@ -266,6 +273,19 @@ function serializeOrderTimeline(order: Order): any[] {
   if (order.shippingMethod) {
     meta.push({ __meta: 'shipping_method', data: order.shippingMethod });
   }
+  const lifecycle: Record<string, any> = {};
+  if (order.deliveredAt) lifecycle.deliveredAt = order.deliveredAt;
+  if (order.cancelledAt) lifecycle.cancelledAt = order.cancelledAt;
+  if (order.cancellationReason) lifecycle.cancellationReason = order.cancellationReason;
+  if (order.cancelledBy) lifecycle.cancelledBy = order.cancelledBy;
+  if (order.stockRestored !== undefined) lifecycle.stockRestored = order.stockRestored;
+  if (order.refundStatus) lifecycle.refundStatus = order.refundStatus;
+  if (order.refundReference) lifecycle.refundReference = order.refundReference;
+  if (order.refundInitiatedAt) lifecycle.refundInitiatedAt = order.refundInitiatedAt;
+  if (order.refundConfirmedAt) lifecycle.refundConfirmedAt = order.refundConfirmedAt;
+  if (Object.keys(lifecycle).length > 0) {
+    meta.push({ __meta: 'order_lifecycle', data: lifecycle });
+  }
   return [...steps, ...meta];
 }
 
@@ -276,6 +296,8 @@ function mapRowToOrder(row: any): Order {
   const returnMeta = rawTimeline.find((entry: any) => entry?.__meta === 'return_request');
   const deliveryMeta = rawTimeline.find((entry: any) => entry?.__meta === 'estimated_delivery');
   const methodMeta = rawTimeline.find((entry: any) => entry?.__meta === 'shipping_method');
+  const lifecycleMeta = rawTimeline.find((entry: any) => entry?.__meta === 'order_lifecycle');
+  const lifecycle = lifecycleMeta?.data || {};
   const cleanTimeline = rawTimeline.filter(
     (entry: any) => entry && !entry.__meta
   ) as OrderTimelineStep[];
@@ -298,6 +320,15 @@ function mapRowToOrder(row: any): Order {
     paymentMethod: row.payment_method || 'cod',
     paymentStatus: (row.payment_status || 'pending') as Order['paymentStatus'],
     estimatedDelivery: deliveryMeta?.data || row.estimated_delivery || undefined,
+    deliveredAt: lifecycle.deliveredAt || undefined,
+    cancelledAt: lifecycle.cancelledAt || undefined,
+    cancellationReason: lifecycle.cancellationReason || undefined,
+    cancelledBy: lifecycle.cancelledBy || undefined,
+    stockRestored: lifecycle.stockRestored ?? undefined,
+    refundStatus: (lifecycle.refundStatus || undefined) as RefundStatus | undefined,
+    refundReference: lifecycle.refundReference || undefined,
+    refundInitiatedAt: lifecycle.refundInitiatedAt || undefined,
+    refundConfirmedAt: lifecycle.refundConfirmedAt || undefined,
     timeline: cleanTimeline.length > 0 ? cleanTimeline : undefined,
     returnRequest: returnMeta?.data as ReturnRequest | undefined,
     createdAt: row.created_at || new Date().toISOString(),
@@ -339,6 +370,7 @@ export async function upsertSupabaseOrder(order: Order): Promise<boolean> {
     const addressPayload = {
       ...(order.address || order.shippingAddress || {}),
       ...(order.customerEmail ? { email: order.customerEmail } : {}),
+      ...(order.shippingMethod ? { shippingMethod: order.shippingMethod } : {}),
     };
 
     const isoDelivery =
@@ -433,6 +465,199 @@ export async function updateSupabaseOrderStatus(
 /* ------------------------------------------------------------------ */
 /*  Store Settings Cloud Sync (public.store_settings)                 */
 /* ------------------------------------------------------------------ */
+
+export async function adjustSupabaseProductsStock(
+  deltas: Array<{ productId: string; delta: number }>
+): Promise<boolean> {
+  const client = getSupabaseClient();
+  if (!client || deltas.length === 0) return false;
+
+  try {
+    for (const { productId, delta } of deltas) {
+      if (!productId || !delta) continue;
+      const { data: currentRow, error: fetchErr } = await client
+        .from('products')
+        .select('id, stock_count')
+        .eq('id', productId)
+        .maybeSingle();
+
+      if (fetchErr || !currentRow) continue;
+
+      const currentCount = Math.max(0, Number(currentRow.stock_count ?? 0));
+      const nextCount = Math.max(0, currentCount + delta);
+      await client
+        .from('products')
+        .update({ stock_count: nextCount, in_stock: nextCount > 0 })
+        .eq('id', productId);
+    }
+    return true;
+  } catch (err) {
+    console.error('Failed to adjust product stock in Supabase:', err);
+    return false;
+  }
+}
+
+/**
+ * Backend validation + atomic stock reservation + order creation in Supabase.
+ * Verifies live PIN code eligibility and live product stock from the database before inserting.
+ */
+export async function validateAndCreateSupabaseOrder(
+  order: Order,
+  fallbackSupportedPincodes: string[]
+): Promise<{ ok: boolean; error?: string }> {
+  const client = getSupabaseClient();
+  if (!client) return { ok: true };
+
+  const pin = (order.address?.pincode || '').trim();
+  const pinErr = getPincodeValidationError(pin);
+  if (pinErr) {
+    return { ok: false, error: pinErr };
+  }
+
+  // 1. Try atomic PostgreSQL RPC if deployed in Supabase
+  try {
+    const addressPayload = {
+      ...(order.address || order.shippingAddress || {}),
+      ...(order.customerEmail ? { email: order.customerEmail } : {}),
+      ...(order.shippingMethod ? { shippingMethod: order.shippingMethod } : {}),
+    };
+    const { error: rpcError } = await client.rpc('place_verified_order', {
+      p_order_id: order.id,
+      p_user_id: order.userId || '',
+      p_items: order.items,
+      p_subtotal: order.subtotal,
+      p_shipping_cost: order.shippingCost ?? order.shipping ?? 0,
+      p_discount: order.discount ?? 0,
+      p_tax: order.tax ?? 0,
+      p_total: order.total,
+      p_shipping_address: addressPayload,
+      p_payment_method: order.paymentMethod,
+      p_payment_status: order.paymentStatus,
+      p_order_status: order.status,
+      p_timeline: serializeOrderTimeline(order),
+      p_created_at: order.createdAt,
+      p_fallback_pincodes: fallbackSupportedPincodes,
+    });
+
+    if (!rpcError) {
+      return { ok: true };
+    }
+
+    const msg = rpcError.message || '';
+    const isMissingFn =
+      rpcError.code === 'PGRST202' ||
+      rpcError.code === '42883' ||
+      msg.toLowerCase().includes('could not find the function') ||
+      msg.toLowerCase().includes('does not exist');
+
+    if (!isMissingFn) {
+      // Genuine backend validation rejection from Postgres RPC (invalid PIN / unsupported PIN / out of stock)
+      return { ok: false, error: msg };
+    }
+  } catch {
+    // RPC not deployed yet — proceed to live PostgREST backend check
+  }
+
+  // 2. Live PostgREST backend validation against fresh store_settings & products tables
+  try {
+    // Re-verify PIN code directly from live database config
+    const { config: liveShippingCfg } = await getSupabaseShippingConfig();
+    const liveSupportedPins =
+      liveShippingCfg && Array.isArray(liveShippingCfg.supportedPincodes)
+        ? liveShippingCfg.supportedPincodes
+        : fallbackSupportedPincodes;
+
+    if (!isValidPincode(pin)) {
+      return { ok: false, error: 'Invalid PIN code. Please enter a valid 6-digit PIN code.' };
+    }
+    if (!liveSupportedPins.includes(pin)) {
+      return {
+        ok: false,
+        error: `Delivery is not available to PIN code ${pin}. Order rejected by shipping verification.`,
+      };
+    }
+
+    // Re-verify stock directly from live products table
+    const itemIds = order.items.map((i) => i.productId).filter(Boolean);
+    const { data: dbProducts, error: prodErr } = await client
+      .from('products')
+      .select('id, name, in_stock, stock_count')
+      .in('id', itemIds);
+
+    if (prodErr) {
+      return { ok: false, error: `Unable to verify product inventory: ${prodErr.message}` };
+    }
+
+    const dbMap = new Map((dbProducts || []).map((row: any) => [row.id, row]));
+    const reserved: Array<{ id: string; prevStock: number; qty: number }> = [];
+
+    for (const item of order.items) {
+      const dbRow = dbMap.get(item.productId);
+      if (!dbRow) {
+        return {
+          ok: false,
+          error: `Product "${item.productName}" is no longer available in the catalog.`,
+        };
+      }
+      const available = Math.max(0, Number(dbRow.stock_count ?? 0));
+      if (!dbRow.in_stock || available < item.quantity) {
+        return {
+          ok: false,
+          error:
+            available <= 0
+              ? `"${dbRow.name}" is currently Out of Stock.`
+              : `Only ${available} unit(s) of "${dbRow.name}" left in stock.`,
+        };
+      }
+    }
+
+    // Conditionally decrement each product with optimistic concurrency guard (gte stock_count)
+    for (const item of order.items) {
+      const dbRow = dbMap.get(item.productId)!;
+      const prevStock = Number(dbRow.stock_count ?? 0);
+      const nextStock = Math.max(0, prevStock - item.quantity);
+
+      const { data: updatedRows, error: updateErr } = await client
+        .from('products')
+        .update({ stock_count: nextStock, in_stock: nextStock > 0 })
+        .eq('id', item.productId)
+        .gte('stock_count', item.quantity)
+        .select('id');
+
+      if (updateErr || !updatedRows || updatedRows.length === 0) {
+        // Roll back earlier decrements
+        for (const prev of reserved) {
+          await client
+            .from('products')
+            .update({ stock_count: prev.prevStock, in_stock: prev.prevStock > 0 })
+            .eq('id', prev.id);
+        }
+        return {
+          ok: false,
+          error: `Insufficient stock for "${item.productName}". Please review your cart and try again.`,
+        };
+      }
+
+      reserved.push({ id: item.productId, prevStock, qty: item.quantity });
+    }
+
+    // Insert verified order
+    const ok = await upsertSupabaseOrder(order);
+    if (!ok) {
+      for (const prev of reserved) {
+        await client
+          .from('products')
+          .update({ stock_count: prev.prevStock, in_stock: prev.prevStock > 0 })
+          .eq('id', prev.id);
+      }
+      return { ok: false, error: 'Failed to save order to database. Please try again.' };
+    }
+
+    return { ok: true };
+  } catch (err: any) {
+    return { ok: false, error: err?.message || 'Backend order validation failed.' };
+  }
+}
 
 export async function getSupabaseShippingConfig(): Promise<{
   config: ShippingConfig | null;

@@ -99,3 +99,90 @@ CREATE POLICY "Allow All Modifications for Store Settings"
   USING (true);
 
 ALTER PUBLICATION supabase_realtime ADD TABLE public.store_settings;
+
+-- 8. Backend RPC for atomic checkout PIN & inventory validation (prevents bypassing frontend checks)
+CREATE OR REPLACE FUNCTION public.place_verified_order(
+  p_order_id TEXT,
+  p_user_id TEXT,
+  p_items JSONB,
+  p_subtotal NUMERIC,
+  p_shipping_cost NUMERIC,
+  p_discount NUMERIC,
+  p_tax NUMERIC,
+  p_total NUMERIC,
+  p_shipping_address JSONB,
+  p_payment_method TEXT,
+  p_payment_status TEXT,
+  p_order_status TEXT,
+  p_timeline JSONB,
+  p_created_at TIMESTAMPTZ,
+  p_fallback_pincodes TEXT[] DEFAULT '{}'
+) RETURNS VOID
+LANGUAGE plpgsql
+SECURITY DEFINER
+AS $$
+DECLARE
+  v_pincode TEXT;
+  v_supported_pins TEXT[];
+  v_item JSONB;
+  v_prod_id TEXT;
+  v_qty INTEGER;
+  v_stock INTEGER;
+  v_in_stock BOOLEAN;
+  v_prod_name TEXT;
+BEGIN
+  v_pincode := COALESCE(TRIM(p_shipping_address->>'pincode'), '');
+  IF v_pincode !~ '^[1-9][0-9]{5}$' THEN
+    RAISE EXCEPTION 'Invalid PIN code. Please enter a valid 6-digit PIN code.';
+  END IF;
+
+  SELECT ARRAY(
+    SELECT jsonb_array_elements_text(value->'supportedPincodes')
+  )
+  INTO v_supported_pins
+  FROM public.store_settings
+  WHERE id = 'shipping_config'
+    AND jsonb_typeof(value->'supportedPincodes') = 'array';
+
+  IF v_supported_pins IS NULL OR array_length(v_supported_pins, 1) IS NULL THEN
+    v_supported_pins := p_fallback_pincodes;
+  END IF;
+
+  IF NOT (v_pincode = ANY(v_supported_pins)) THEN
+    RAISE EXCEPTION 'Delivery is not available to PIN code %.', v_pincode;
+  END IF;
+
+  FOR v_item IN SELECT * FROM jsonb_array_elements(p_items) LOOP
+    v_prod_id := v_item->>'productId';
+    v_qty := GREATEST(1, COALESCE((v_item->>'quantity')::INTEGER, 1));
+
+    SELECT stock_count, in_stock, name
+    INTO v_stock, v_in_stock, v_prod_name
+    FROM public.products
+    WHERE id = v_prod_id
+    FOR UPDATE;
+
+    IF NOT FOUND THEN
+      RAISE EXCEPTION 'Product % not found.', v_prod_id;
+    END IF;
+
+    IF NOT COALESCE(v_in_stock, false) OR COALESCE(v_stock, 0) < v_qty THEN
+      RAISE EXCEPTION 'Insufficient stock for "%". Only % left.', v_prod_name, GREATEST(0, COALESCE(v_stock, 0));
+    END IF;
+
+    UPDATE public.products
+    SET stock_count = stock_count - v_qty,
+        in_stock = (stock_count - v_qty) > 0
+    WHERE id = v_prod_id;
+  END LOOP;
+
+  INSERT INTO public.orders (
+    id, user_id, items, total, subtotal, shipping_cost, discount, tax,
+    shipping_address, payment_method, payment_status, order_status, timeline, created_at
+  ) VALUES (
+    p_order_id, p_user_id, p_items, p_total, p_subtotal, p_shipping_cost,
+    COALESCE(p_discount, 0), COALESCE(p_tax, 0),
+    p_shipping_address, p_payment_method, p_payment_status, p_order_status, p_timeline, p_created_at
+  );
+END;
+$$;
